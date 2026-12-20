@@ -6,6 +6,8 @@ import type { Selection } from '../App';
 export interface RadarFilters {
   q?: string;
   district?: string;
+  municipality?: string;
+  status?: string;
   type?: string;
   significance?: string;
   since?: string;
@@ -43,7 +45,7 @@ export function Radar(props: {
         setItems(r.items); setCursor(null); return;
       }
       if (mode === 'plans') {
-        const r = await api.get('/api/plans', { q: filters.q, district: filters.district, open_objections: filters.openObjections ? 1 : undefined, status: filters.inDeposit ? 'הפקדה להתנגדויות/השגות' : undefined, cursor: more ? cursor : undefined, limit: 50 });
+        const r = await api.get('/api/plans', { q: filters.q, district: filters.district, municipality: filters.municipality, open_objections: filters.openObjections ? 1 : undefined, status: filters.inDeposit ? 'הפקדה להתנגדויות/השגות' : filters.status, cursor: more ? cursor : undefined, limit: 50 });
         setItems((prev) => (more ? [...(prev ?? []), ...r.items] : r.items)); setCursor(r.next_cursor); return;
       }
       const r = await api.get('/api/events', { district: filters.district, type: filters.type, significance: filters.significance, since: filters.since, cursor: more ? cursor : undefined, limit: 50 });
@@ -55,7 +57,7 @@ export function Radar(props: {
     setItems(null);
     const t = setTimeout(() => load(false), filters.q ? 250 : 0);
     return () => clearTimeout(t);
-  }, [api, mode, filters.q, filters.district, filters.type, filters.significance, filters.since, filters.openObjections, filters.inDeposit]);
+  }, [api, mode, filters.q, filters.district, filters.type, filters.significance, filters.since, filters.openObjections, filters.inDeposit, filters.municipality, filters.status]);
 
   const s = props.stats;
   const kpi = (key: string, value: unknown, label: string, active: boolean, onClick: () => void) => (
@@ -85,6 +87,20 @@ export function Radar(props: {
             <option value="">כל המחוזות</option>
             {facets?.districts.map((d: any) => <option key={d.v} value={d.v}>{d.v} ({fmtNum(d.n)})</option>)}
           </select>
+          {mode === 'plans' && <>
+            <label className="sr-only" htmlFor="f-muni">יישוב</label>
+            <select id="f-muni" value={filters.municipality ?? ''} onChange={(e) => setFilters((f) => ({ ...f, municipality: e.target.value || undefined }))}>
+              <option value="">כל היישובים</option>
+              {facets?.municipalities.map((d: any) => <option key={d.v} value={d.v}>{d.v} ({fmtNum(d.n)})</option>)}
+            </select>
+            {!filters.inDeposit && <>
+              <label className="sr-only" htmlFor="f-status">סטטוס</label>
+              <select id="f-status" value={filters.status ?? ''} onChange={(e) => setFilters((f) => ({ ...f, status: e.target.value || undefined }))}>
+                <option value="">כל הסטטוסים</option>
+                {facets?.statuses.map((d: any) => <option key={d.v} value={d.v}>{d.v} ({fmtNum(d.n)})</option>)}
+              </select>
+            </>}
+          </>}
           {mode !== 'alerts' && !filters.q && !filters.inDeposit && !filters.openObjections && <>
             <label className="sr-only" htmlFor="f-type">סוג שינוי</label>
             <select id="f-type" value={filters.type ?? ''} onChange={(e) => setFilters((f) => ({ ...f, type: e.target.value || undefined }))}>

@@ -96,7 +96,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 
     r.get('/api/facets', (req) => asUser(req, async (c) => {
       const d = await c.query(`select district as v, count(*)::int n from plans where district is not null group by 1 order by 1`);
-      const m = await c.query(`select municipality as v, count(*)::int n from plans where municipality is not null group by 1 order by 2 desc limit 300`);
+      const m = await c.query(`select municipality as v, count(*)::int n from plans where municipality is not null group by 1 order by 1 limit 500`);
       const s = await c.query(`select status as v, count(*)::int n from plans where status is not null group by 1 order by 2 desc`);
       return { districts: d.rows, municipalities: m.rows, statuses: s.rows };
     }));
