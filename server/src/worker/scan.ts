@@ -259,7 +259,8 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
         }
         carry = { key, attrs: g.attrs, geometries: g.geometries, ref: page.requestUrl };
       }
-      log(`page done: seen=${result.itemsSeen} new=${result.itemsNew} changed=${result.itemsChanged} events=${result.eventsCreated}`);
+      log(`page done: seen=${result.itemsSeen} new=${result.itemsNew} changed=${result.itemsChanged} unchanged=${result.itemsUnchanged} events=${result.eventsCreated} errors=${result.errors.length}`
+        + (result.errors.length ? ` last_error=${result.errors[result.errors.length - 1]!.plan}: ${result.errors[result.errors.length - 1]!.message.slice(0, 300)}` : ''));
       await new Promise((r) => setTimeout(r, 250)); // be polite to the public service
     }
     if (carry) await processGroup(carry);
