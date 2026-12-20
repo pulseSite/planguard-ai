@@ -54,7 +54,14 @@ export function parseComplotResults(html: string): LocalNotice[] {
 }
 
 export async function fetchComplotNotices(siteId: number, from: string, to: string, fetchImpl: FetchLike = fetch): Promise<LocalNotice[]> {
-  const res = await fetchImpl(complotUrl(siteId, from, to), { headers: { 'User-Agent': 'PlanGuard-AI/0.1 (planning research tool)' }, signal: AbortSignal.timeout(30_000) });
+  let res: Response;
+  try {
+    res = await fetchImpl(complotUrl(siteId, from, to), { headers: { 'User-Agent': 'PlanGuard-AI/0.1 (planning research tool)' }, signal: AbortSignal.timeout(30_000) });
+  } catch (e) {
+    // Network-level failure (refused, reset, TLS, timeout, possibly a block of non-Israeli addresses): stop, don't retry.
+    const cause = (e as { cause?: { code?: string; message?: string } })?.cause;
+    throw new SourceUnavailableError(`complot: unreachable from the server (${cause?.code ?? cause?.message ?? (e instanceof Error ? e.name + ': ' + e.message : String(e))})`);
+  }
   if (res.status === 403 || res.status === 429 || res.status === 503) throw new SourceUnavailableError(`complot: HTTP ${res.status} (blocked or rate limited; not retried)`);
   if (!res.ok) throw new SourceUnavailableError(`complot: HTTP ${res.status}`);
   return parseComplotResults(await res.text());
