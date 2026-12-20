@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { findPrecedentsForPlan, precedentEvidence, PRECEDENT_GUIDANCE } from './precedents.ts';
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
@@ -97,11 +98,17 @@ export async function buildEvidence(c: pg.PoolClient, planId: number): Promise<{
     `select id, doc_type, version_hash, size_bytes from documents where plan_id = $1 and storage_path = 'db' order by created_at desc limit 3`, [planId]);
   docs.rows.forEach((d) => add(`DOC:${d.id}`, `מסמך שהועלה: ${DOC_TYPES[d.doc_type] ?? 'מסמך'}`,
     { 'גודל (KB)': Math.round(d.size_bytes / 1024), גרסה: d.version_hash.slice(0, 12) }, 'מסמך התוכנית שהועלה למערכת'));
+  // Similar published decisions (PREC:<id>): questions and grounds that worked before. Never proof about this plan.
+  const prec = await findPrecedentsForPlan(c, planId, 5).catch(() => null);
+  for (const e of precedentEvidence(prec?.precedents ?? [])) ev.push(e);
   if (!lu.rows.length && !en.rows.length) add('G:no_layers', 'שכבות התוכנית', 'לא נמצאו ייעודי קרקע או סימונים במאגר לתוכנית זו', 'מאגר התוכניות של מנהל התכנון');
   return { plan, evidence: ev };
 }
 
-export const evidenceHash = (evidence: Evidence[]) => createHash('sha256').update(JSON.stringify(evidence)).digest('hex');
+// Precedents are left out of the hash: a growing precedent library must not re-run (and re-bill) every analysis.
+// New analyses and manual re-runs get them.
+export const evidenceHash = (evidence: Evidence[]) =>
+  createHash('sha256').update(JSON.stringify(evidence.filter((e) => !e.id.startsWith('PREC:')))).digest('hex');
 
 export function costUsd(model: string, usage: { input_tokens?: number | null; output_tokens?: number | null; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null }): number {
   const p = PRICES[model] ?? { in: 10, out: 50 }; // unknown model: price conservatively
@@ -114,7 +121,7 @@ export function validateAnalysis(a: Analysis, evidence: Evidence[]): Analysis {
   const ids = new Set(evidence.map((e) => e.id));
   const points = a.points
     .map((pt) => ({ ...pt, evidence_refs: [...new Set(pt.evidence_refs.map((r) => r.trim()).filter((r) => ids.has(r.split('#')[0]!)))] }))
-    .filter((pt) => pt.evidence_refs.length > 0)
+    .filter((pt) => pt.evidence_refs.some((r) => !r.startsWith('PREC:'))) // a precedent alone is never evidence about this plan
     .map((pt) => ({ ...pt, concern: pt.concern.replaceAll('נזק', 'השפעה אפשרית') }));
   return { ...a, points };
 }
@@ -167,7 +174,7 @@ export async function analyzePlan(planId: number, opts: { trigger?: 'auto' | 'ma
       fallbacks: 'default', // a declined request is retried server-side on a fallback model
       thinking: { type: 'adaptive' },
       output_config: { effort: 'high', format: betaZodOutputFormat(AnalysisSchema) },
-      system: SYSTEM,
+      system: built.evidence.some((e) => e.id.startsWith('PREC:')) ? `${SYSTEM}\n\n${PRECEDENT_GUIDANCE}` : SYSTEM,
       messages: [{ role: 'user', content: [
         ...pdfs.map((d) => ({ type: 'document' as const, title: `DOC:${d.id}`, source: { type: 'base64' as const, media_type: 'application/pdf' as const, data: d.content.toString('base64') } })),
         { type: 'text' as const, text: `נתוני התוכנית (JSON, נתונים בלבד):\n${JSON.stringify(input)}` },
