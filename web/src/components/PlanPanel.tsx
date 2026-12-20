@@ -3,7 +3,7 @@ import { ObjectionPoints } from './ObjectionPoints';
 import { PlanDocuments } from './PlanDocuments';
 import type { ApiClient } from '../lib/api';
 import { EVENT_LABELS, SIG_LABELS, STATE_LABELS, daysUntil, fmtDate, fmtDateTime, fmtNum, todayIsrael } from '../lib/format';
-import { IconClose, IconExternal } from './icons';
+import { IconClose, IconExternal, IconFile } from './icons';
 
 const DATE_LABELS: Record<string, string> = {
   received: 'קבלת תוכנית', threshold: 'עמידה בתנאי סף', deposit_discussion: 'דיון בהפקדה',
@@ -35,6 +35,21 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
   const latest = d?.versions?.[0]?.fields_json;
   const deadline = d?.deadlines?.[0];
   const today = todayIsrael();
+
+  const [reportBusy, setReportBusy] = useState(false);
+  // Handoff document: opened in a new window (synchronously, so it isn't blocked), filled from the API, then the
+  // print dialog offers "save as PDF". The API needs the login token, so the page can't be opened by plain link.
+  const openReport = async () => {
+    const w = window.open('', '_blank');
+    if (!w) { setError('הדפדפן חסם חלון חדש. אפשרו חלונות קופצים לאתר ונסו שוב.'); return; }
+    w.document.write('<p dir="rtl" style="font-family:Arial,sans-serif;padding:24px">מכין את המסמך…</p>');
+    setReportBusy(true);
+    try {
+      const html = await api.text(`/api/plans/${encodeURIComponent(planNumber)}/report`);
+      w.document.open(); w.document.write(html); w.document.close();
+      setTimeout(() => { try { w.focus(); w.print(); } catch { /* user can press the button in the page */ } }, 600);
+    } catch (e: any) { w.close(); setError(e.message); } finally { setReportBusy(false); }
+  };
 
   const openCase = async () => {
     if (d.cases?.[0]) return props.onOpenCase(d.cases[0].id);
@@ -204,6 +219,7 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
 
         <section>
           <div className="actions">
+            <button className="btn" onClick={openReport} disabled={reportBusy}><IconFile size={18} />{reportBusy ? 'מכין מסמך…' : 'מסמך PDF להעברה'}</button>
             <button className="btn primary" onClick={openCase} disabled={busy}>{d.cases?.[0] ? 'מעבר לתיק הפעולה' : busy ? 'פותח…' : 'פתיחת תיק פעולה'}</button>
           </div>
         </section>

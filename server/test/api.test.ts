@@ -136,5 +136,14 @@ describe('plan documents and AI analysis', () => {
     expect(r.evidence.some((e: any) => e.id.startsWith('DOC:'))).toBe(true);
     expect((await call('POST', '/api/plans/FIXTURE-001/analysis', tA)).status).toBe(409);
   });
+  it('builds the handoff document for members only, with the uploaded file listed', async () => {
+    const r = await app.inject({ method: 'GET', url: '/api/plans/FIXTURE-001/report', headers: { authorization: `Bearer ${tA}` } });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['content-type']).toContain('text/html');
+    const html = r.body;
+    expect(html).toContain('FIXTURE-001');
+    expect(html).toContain('תקנון.pdf');
+    expect((await call('GET', '/api/plans/FIXTURE-001/report', tOut)).status).toBe(403);
+  });
 });
 

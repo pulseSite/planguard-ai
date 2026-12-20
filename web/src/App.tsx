@@ -10,6 +10,7 @@ import { Login } from './components/Login';
 import { CommandPalette } from './components/CommandPalette';
 import { LocalNotices } from './components/LocalNotices';
 import { IconBell, IconCase, IconList, IconMap, IconMoon, IconPanel, IconRadar, IconSearch, IconSettings, IconSource, IconSun } from './components/icons';
+import { Logo } from './components/Logo';
 
 export interface AppConfig {
   apiBase: string;
@@ -110,7 +111,7 @@ export function App({ config }: { config: AppConfig }) {
   return (
     <div {...rootProps}>
       <header className="hdr">
-        <div className="brand"><span className="brand-mark" aria-hidden="true">PG</span><span>PlanGuard <span className="muted">AI</span></span></div>
+        <div className="brand"><Logo size={30} /><span>PlanGuard <span className="muted">AI</span></span></div>
         <button className="btn ghost feed-toggle" aria-label={feedOpen ? 'הסתרת פיד התכנון' : 'הצגת פיד התכנון'} aria-pressed={feedOpen} onClick={() => setFeedOpen((v) => !v)} style={{ display: view === 'radar' ? undefined : 'none' }}>
           <IconPanel />
         </button>

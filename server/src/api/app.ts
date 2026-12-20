@@ -10,6 +10,7 @@ import { runScan } from '../worker/scan.ts';
 import { syncPlanFeatures } from '../worker/features.ts';
 import { israelDate } from '../lib/time.ts';
 import { renderCaseReport } from './report.ts';
+import { renderPlanReport } from './planReport.ts';
 import { syncLocalNotices } from '../worker/localNotices.ts';
 import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, evidenceHash, monthlyBudgetUsd, AI_MODEL } from '../ai/objections.ts';
 
@@ -231,6 +232,51 @@ export async function buildApp(): Promise<FastifyInstance> {
         evidence: evidence.map((e) => ({ id: e.id, label: e.label, value: e.value, source: e.source })),
       };
     }));
+
+    // Per-plan handoff document (A4 HTML; the browser saves it as PDF). Sourced values only, no contact details.
+    r.get<{ Params: { number: string } }>('/api/plans/:number/report', async (req, reply) => {
+      const out = await asUser(req, async (c) => {
+        const p = await c.query(`
+          select p.*, st_area(p.geom_itm) as area_m2_computed, s.name as source_name, s.attribution as source_attribution
+            from plans p join sources s on s.id = p.source_id where p.plan_number = $1 order by p.source_id limit 1`, [req.params.number]);
+        const plan = p.rows[0];
+        if (!plan) throw new HttpError(404, 'תוכנית לא נמצאה');
+        delete plan.geom; delete plan.geom_itm;
+        const [version, deadlines, landuse, entities, analysis, documents, notices, events] = await Promise.all([
+          c.query('select fields_json from plan_versions where plan_id = $1 order by captured_at desc, id desc limit 1', [plan.id]),
+          c.query('select publication_date, deadline, verification_state, checked_at from objection_deadlines where plan_id = $1 order by deadline desc', [plan.id]),
+          c.query(`select mavat_name as name, count(*)::int as cells, round(sum(legal_area_dunam)::numeric, 3) as legal_dunam,
+                          round((sum(computed_area_m2) / 1000)::numeric, 3) as computed_dunam
+                     from plan_features where plan_id = $1 and layer = 'landuse' group by 1 order by sum(computed_area_m2) desc nulls last`, [plan.id]),
+          c.query(`select layer, mavat_name as name, count(*)::int as n,
+                          round((sum(case when layer = 'entity_polygon' then computed_area_m2 end))::numeric, 0) as area_m2,
+                          round((sum(case when layer = 'entity_line' then st_length(geom_itm) end))::numeric, 0) as length_m
+                     from plan_features where plan_id = $1 and layer <> 'landuse' group by 1, 2 order by 3 desc limit 40`, [plan.id]),
+          c.query(`select status, result, created_at from plan_ai_analyses where plan_id = $1 and status = 'succeeded' order by created_at desc limit 1`, [plan.id]),
+          c.query("select id, doc_type, size_bytes, created_at from documents where plan_id = $1 and storage_path = 'db' order by created_at desc", [plan.id]),
+          c.query(`select n.publication_date, n.doc_type, n.description, n.last_seen_at, lc.name as committee_name
+                     from local_notices n join local_committees lc on lc.id = n.committee_id
+                    where n.plan_id = $1 order by n.publication_date desc limit 20`, [plan.id]),
+          c.query('select title, source_date, detected_at from events where plan_id = $1 order by detected_at desc, id desc limit 15', [plan.id]),
+        ]);
+        const built = await buildEvidence(c, plan.id);
+        await c.query("insert into audit_events (workspace_id, actor, action, object_ref) select workspace_id, auth.uid(), 'plan.report', $1 from memberships where user_id = auth.uid() limit 1", [`plan:${plan.plan_number}`]);
+        return { plan, version: version.rows[0], deadlines: deadlines.rows, landuse: landuse.rows, entities: entities.rows, analysis: analysis.rows[0] ?? null,
+                 documents: documents.rows, notices: notices.rows, events: events.rows, evidence: built?.evidence ?? [] };
+      });
+      const ids = out.documents.map((x: any) => Number(x.id));
+      const names = ids.length ? (await withService((c) => c.query<{ document_id: number; file_name: string }>(
+        'select document_id, file_name from document_files where document_id = any($1::bigint[])', [ids]))).rows : [];
+      const nameById = new Map(names.map((n) => [Number(n.document_id), n.file_name]));
+      const html = renderPlanReport({
+        plan: out.plan, dates: (out.version?.fields_json as any)?.dates ?? {}, deadlines: out.deadlines, landuse: out.landuse, entities: out.entities,
+        featuresCheckedAt: out.plan.features_checked_at, analysis: out.analysis,
+        evidence: out.evidence.map((e) => ({ id: e.id, label: e.label, source: e.source })),
+        documents: out.documents.map((x: any) => ({ ...x, file_name: nameById.get(Number(x.id)) })), notices: out.notices, events: out.events,
+        today: israelDate(new Date()),
+      });
+      return reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-store').send(html);
+    });
 
     r.post<{ Params: { number: string } }>('/api/plans/:number/analysis', (req) => asUser(req, async (c) => {
       if (!aiEnabled()) throw new HttpError(409, 'ניתוח AI לא מופעל: חסר מפתח API בשרת');

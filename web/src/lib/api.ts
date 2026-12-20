@@ -7,6 +7,7 @@ export interface ApiClient {
   post<T = any>(path: string, body?: unknown): Promise<T>;
   patch<T = any>(path: string, body?: unknown): Promise<T>;
   download(path: string, filename: string, method?: 'GET' | 'POST'): Promise<void>;
+  text(path: string): Promise<string>;
   uploadPdf<T = any>(path: string, file: File, params?: Record<string, string>): Promise<T>;
 }
 
@@ -33,6 +34,7 @@ export function createApi(base: string, getToken: () => Promise<string | null>):
   };
   return {
     get: async (p, params) => (await req('GET', p, undefined, params)).json(),
+    text: async (p) => (await req('GET', p)).text(),
     post: async (p, b) => (await req('POST', p, b ?? {})).json(),
     patch: async (p, b) => (await req('PATCH', p, b ?? {})).json(),
     uploadPdf: async (p, file, params) => {
