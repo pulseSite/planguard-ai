@@ -87,6 +87,7 @@ export async function buildApp(): Promise<FastifyInstance> {
           (select count(*) from events where event_type in ('status_changed','deposited','approved') and detected_at > now() - interval '7 days')::int as status_updates_7d,
           (select count(distinct plan_id) from objection_deadlines where deadline >= (now() at time zone 'Asia/Jerusalem')::date)::int as open_deadlines,
           (select count(distinct plan_id) from objection_deadlines where deadline >= (now() at time zone 'Asia/Jerusalem')::date and verification_state = 'verified')::int as open_deadlines_verified,
+          (select count(*) from plans where status = 'הפקדה להתנגדויות/השגות')::int as in_deposit,
           (select count(*) from cases where status <> 'closed')::int as active_cases,
           (select count(*) from plans)::int as plans_total,
           (select max(finished_at) from scan_runs where status in ('succeeded','partial')) as last_scan_at`);
@@ -186,6 +187,17 @@ export async function buildApp(): Promise<FastifyInstance> {
         disclaimer: 'הטווחים הם סינון מרחבי בלבד ואינם קביעה של פגיעה. כל השפעה היא "השפעה אפשרית" הדורשת בדיקה מקצועית.',
         items: items.rows.map((b) => ({ ...b, band_m: useBands.find((x) => Number(b.distance_m) <= x) })),
       };
+    }));
+
+    // Distance bands (buffers of the plan boundary, computed in metres in EPSG:2039) for the map.
+    r.get<{ Params: { number: string }; Querystring: { bands?: string } }>('/api/plans/:number/bands.geojson', (req) => asUser(req, async (c) => {
+      const bands = (req.query.bands ?? '').split(',').map(Number).filter((n) => n > 0 && n <= 2000);
+      const res = await c.query(`
+        select json_build_object('type','FeatureCollection','features', coalesce(json_agg(json_build_object(
+          'type','Feature','properties', json_build_object('band_m', b),
+          'geometry', st_asgeojson(st_transform(st_buffer(p.geom_itm, b, 16), 4326), 6)::json) order by b desc), '[]'::json)) fc
+          from plans p, unnest($2::int[]) b where p.plan_number = $1 and p.geom_itm is not null`, [req.params.number, bands.length ? bands : DEFAULT_BANDS]);
+      return res.rows[0].fc;
     }));
 
     r.get<{ Params: { number: string } }>('/api/plans/:number/documents', (req) => asUser(req, async (c) => {
@@ -364,9 +376,19 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   // ─────────── Scheduler only ───────────
-  app.post('/api/internal/scan', { preHandler: requireScheduler }, async () => {
-    const res = await runScan({ trigger: 'schedule', log: (m) => app.log.info(m) });
-    return res;
+  // Called hourly by the scheduler (Supabase Cron / host cron). It starts the daily run only at the
+  // configured Israeli local hour (DST-safe), returns 202 at once and scans in the background.
+  // The deterministic run key (source + Israeli date) makes a second trigger on the same day a no-op.
+  let running: Promise<unknown> | null = null;
+  app.post<{ Querystring: { force?: string } }>('/api/internal/scan', { preHandler: requireScheduler }, async (req, reply) => {
+    const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
+    const scanHour = Number(process.env.SCAN_LOCAL_HOUR ?? 6);
+    if (req.query.force !== '1' && hour !== scanHour) return reply.code(200).send({ started: false, reason: `outside scan hour (${scanHour}:00 Asia/Jerusalem)` });
+    if (running) return reply.code(202).send({ started: false, reason: 'already running' });
+    running = runScan({ trigger: 'schedule', log: (m) => app.log.info(m) })
+      .catch((e) => app.log.error(e))
+      .finally(() => { running = null; });
+    return reply.code(202).send({ started: true });
   });
 
   return app;

@@ -38,7 +38,7 @@ export function detectEvents(sourceId: string, prev: CanonicalPlan | null, cur: 
     out.push({
       event_type: 'plan_new',
       dedupe_key: key(sourceId, n, 'plan_new', n),
-      title: `תוכנית נקלטה: ${cur.name ?? n}`,
+      title: `נקלטה לראשונה: ${cur.name ?? n}${cur.dates.received ? ` (התקבלה במוסד התכנון ${cur.dates.received.split('-').reverse().join('/')})` : ''}`,
       detail: { status: cur.status, stage: cur.stage },
       source_date: cur.dates.received ?? cur.dates.last_update,
       significance: isDeposit(cur) ? 'high' : 'medium',

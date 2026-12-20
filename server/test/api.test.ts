@@ -21,7 +21,7 @@ const call = async (method: string, url: string, token?: string, body?: unknown)
 let A = '', B = '', OUT = '';
 let tA = '', tB = '', tOut = '';
 beforeAll(async () => {
-  [A, B, OUT] = (await sql<{ id: string }>("insert into auth.users (email) values ('a@x.test'), ('b@x.test'), ('out@x.test') returning id")).map((r) => r.id);
+  [A, B, OUT] = (await sql<{ id: string }>("insert into auth.users (email) values ('a@x.test'), ('b@x.test'), ('out@x.test') returning id")).map((r) => r.id) as [string, string, string];
   const [wa, wb] = (await sql<{ id: string }>("insert into workspaces (name) values ('A'), ('B') returning id")).map((r) => r.id);
   await sql("insert into memberships (user_id, workspace_id, role) values ($1, $2, 'owner'), ($3, $4, 'owner')", [A, wa, B, wb]);
   [tA, tB, tOut] = await Promise.all([tok(A), tok(B), tok(OUT)]);

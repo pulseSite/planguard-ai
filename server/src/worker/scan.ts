@@ -156,7 +156,7 @@ async function upsertPlan(
   let events = detectEvents(SOURCE_ID, prev?.fields_json ?? null, canon);
   if (opts.trigger === 'backfill' && !prev) {
     // Baseline import: do not flood the radar with historic plans.
-    const recent = canon.dates.last_update && canon.dates.last_update >= addDays(israelDate(), -BASELINE_RECENT_DAYS);
+    const recent = canon.dates.received && canon.dates.received >= addDays(israelDate(), -BASELINE_RECENT_DAYS);
     const today = israelDate();
     events = events.filter((e) =>
       (e.event_type === 'plan_new' && recent) ||

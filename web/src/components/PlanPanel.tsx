@@ -1,0 +1,163 @@
+import { Fragment, useEffect, useState } from 'react';
+import type { ApiClient } from '../lib/api';
+import { EVENT_LABELS, SIG_LABELS, STATE_LABELS, daysUntil, fmtDate, fmtDateTime, fmtNum, todayIsrael } from '../lib/format';
+import { IconClose, IconExternal } from './icons';
+
+const DATE_LABELS: Record<string, string> = {
+  received: 'קבלת תוכנית', threshold: 'עמידה בתנאי סף', deposit_discussion: 'דיון בהפקדה',
+  newspaper_publication: 'פרסום בעיתונים', gazette_publication: 'פרסום ברשומות', objection_deadline: 'אחרון להתנגדויות',
+  last_deposit: 'אחרון להפקדה', approval_discussion: 'דיון באישור', last_update: 'עדכון אחרון במקור',
+};
+
+export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: () => void; onOpenCase: (id: string) => void }) {
+  const { api, planNumber } = props;
+  const [d, setD] = useState<any>(null);
+  const [impacts, setImpacts] = useState<any>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setD(null); setImpacts(null); setError(null);
+    const n = encodeURIComponent(planNumber);
+    api.get(`/api/plans/${n}`).then(setD).catch((e) => setError(e.message));
+    api.get(`/api/plans/${n}/impacts`).then(setImpacts).catch(() => setImpacts({ coverage: 'error', items: [] }));
+  }, [api, planNumber]);
+
+  const p = d?.plan;
+  const latest = d?.versions?.[0]?.fields_json;
+  const deadline = d?.deadlines?.[0];
+  const today = todayIsrael();
+
+  const openCase = async () => {
+    if (d.cases?.[0]) return props.onOpenCase(d.cases[0].id);
+    setBusy(true);
+    try { const k = await api.post('/api/cases', { plan_number: planNumber }); props.onOpenCase(k.id); }
+    catch (e: any) { setError(e.message); } finally { setBusy(false); }
+  };
+
+  return (
+    <aside className="panel" aria-label="כרטיס תוכנית" aria-busy={!d}>
+      <div className="panel-head">
+        <span className="grip" aria-hidden="true" />
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', gap: 8 }}>
+          <div>
+            <bdi className="num ltr muted small">{planNumber}</bdi>
+            <h2>{p?.name ?? (error ? 'שגיאה' : 'טוען…')}</h2>
+          </div>
+          <button className="btn ghost" aria-label="סגירת כרטיס התוכנית" onClick={props.onClose}><IconClose /></button>
+        </div>
+        {p && (
+          <div className="actions" style={{ marginTop: 8 }}>
+            <span className="status-chip">{p.status ?? 'סטטוס לא ידוע'}{p.stage ? ` · ${p.stage}` : ''}</span>
+            {p.is_fixture && <span className="fixture-tag">נתון בדיקה (fixture)</span>}
+          </div>
+        )}
+      </div>
+
+      {error && <section><div className="err" role="alert">{error}</div></section>}
+      {!d && !error && <section role="status" aria-label="טוען">{[0, 1, 2, 3].map((i) => <div key={i} className="skeleton" />)}</section>}
+
+      {p && <>
+        <section aria-labelledby="pp-deadline">
+          <h3 id="pp-deadline">מועד התנגדות</h3>
+          {deadline ? (
+            deadline.verification_state === 'verified' ? (
+              <div className="ok-box">אחרון להגשת התנגדויות: <strong className="num">{fmtDate(deadline.deadline)}</strong> (אומת)</div>
+            ) : (
+              <div className="verify" role="note">
+                לפי XPLAN: אחרון להתנגדויות <strong className="num">{fmtDate(deadline.deadline)}</strong>
+                {deadline.deadline >= today ? <> (בעוד <bdi className="num">{daysUntil(deadline.deadline)}</bdi> ימים לפי המקור)</> : ' (חלף לפי המקור)'}.
+                <br /><strong>דרוש אימות</strong> מול הפרסום הרשמי (רשומות / עיתונות / אתר הוועדה) ובדיקת הארכות.
+                <div className="evidence">מקור: שדה <bdi className="ltr">pl_rejection_date</bdi> ב-XPLAN · נבדק {fmtDateTime(deadline.checked_at)}</div>
+              </div>
+            )
+          ) : (
+            <div className="gap-box">לא פורסם מועד התנגדות במקור. אין להסיק מכך שאין מועד או שהוא חלף.</div>
+          )}
+        </section>
+
+        <section aria-labelledby="pp-what">
+          <h3 id="pp-what">מה השתנה</h3>
+          {d.events.length ? (
+            <ul className="timeline">
+              {d.events.map((e: any) => (
+                <li key={e.id}>
+                  <div><span className={`sig ${e.significance}`}>{SIG_LABELS[e.significance]}</span> {EVENT_LABELS[e.event_type]}</div>
+                  <div>{e.title}</div>
+                  {e.event_type === 'quantities_changed' && (
+                    <ul className="small">{e.detail.changes?.map((c: any) => <li key={c.field}>{c.label}: <bdi className="num">{fmtNum(c.from)}</bdi> ← <bdi className="num">{fmtNum(c.to)}</bdi> {c.unit}</li>)}</ul>
+                  )}
+                  {e.event_type !== 'quantities_changed' && e.detail?.from_status && <div className="small muted">מ: {e.detail.from_status} · אל: {e.detail.to_status}</div>}
+                  <div className="evidence">זוהה {fmtDateTime(e.detected_at)} · תאריך במקור {fmtDate(e.source_date)}</div>
+                </li>
+              ))}
+            </ul>
+          ) : <div className="muted small">לא זוהו שינויים מאז הקליטה הראשונה.</div>}
+        </section>
+
+        <section aria-labelledby="pp-facts">
+          <h3 id="pp-facts">מצב מאושר / מוצע (נתוני המקור)</h3>
+          {d.facts.length ? (
+            <table className="data">
+              <caption className="sr-only">כמויות התוכנית לפי שדות XPLAN</caption>
+              <thead><tr><th scope="col">נתון</th><th scope="col">מצב</th><th scope="col">ערך</th></tr></thead>
+              <tbody>
+                {d.facts.map((f: any, i: number) => (
+                  <tr key={i}><td>{f.field}<div className="evidence">שדה <bdi className="ltr">{f.source_field}</bdi></div></td><td>{STATE_LABELS[f.state]}</td><td><bdi className="num">{fmtNum(f.value)}</bdi> {f.unit}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <div className="gap-box">אין נתוני כמויות בשדות המקור. מצב מאושר/מוצע מלא דורש חילוץ מהתקנון (טרם בוצע).</div>}
+          <p className="evidence" style={{ marginTop: 8 }}>הערכים מגיעים משדות XPLAN כפי שהם ולא נבדקו מול התקנון. מצב מאושר בתוכנית אינו בהכרח המצב הקיים בשטח.</p>
+        </section>
+
+        <section aria-labelledby="pp-details">
+          <h3 id="pp-details">פרטים</h3>
+          <dl className="kv">
+            <dt>מחוז</dt><dd>{p.district ?? '—'}</dd>
+            <dt>יישוב</dt><dd>{p.municipality ?? '—'}</dd>
+            <dt>ועדה</dt><dd>{p.committee ?? '—'}</dd>
+            <dt>סוג</dt><dd>{p.authority_level ?? '—'}</dd>
+            <dt>שטח</dt><dd><bdi className="num">{fmtNum(p.area_dunam)}</bdi> דונם (במקור) · <bdi className="num">{fmtNum(Math.round(p.area_m2_computed ?? 0))}</bdi> מ"ר (מחושב)</dd>
+            {latest && Object.entries(latest.dates ?? {}).filter(([, v]) => v).map(([k, v]) => (
+              <Fragment key={k}><dt>{DATE_LABELS[k] ?? k}</dt><dd className="num">{fmtDate(v as string)}</dd></Fragment>
+            ))}
+          </dl>
+          {p.objectives && <><h3 style={{ marginTop: 12 }}>מטרות התוכנית (כלשון המקור)</h3><p className="small" style={{ margin: 0, whiteSpace: 'pre-line' }}>{p.objectives}</p></>}
+        </section>
+
+        <section aria-labelledby="pp-near">
+          <h3 id="pp-near">מבנים סמוכים</h3>
+          {!impacts ? <div className="skeleton" /> :
+            impacts.coverage === 'no_buildings_layer' ? <div className="gap-box">שכבת מבנים/כתובות עדיין לא מחוברת ממקור מורשה, ולכן לא מוצגים מבנים סמוכים. אין בכך קביעה שאין מבנים בסביבה.</div> :
+            impacts.coverage === 'no_buildings_in_range' ? <div className="gap-box">לא נמצאו מבנים בשכבה המחוברת בטווח 500 מ׳. ייתכן שהכיסוי חלקי באזור זה.</div> :
+            impacts.coverage !== 'ok' ? <div className="gap-box">ניתוח מרחבי לא זמין לתוכנית זו.</div> : (
+              <>
+                <table className="data"><thead><tr><th>מבנה / כתובת</th><th>מרחק מהגבול</th><th>טווח</th></tr></thead>
+                  <tbody>{impacts.items.slice(0, 50).map((b: any) => <tr key={b.id}><td>{b.public_address ?? b.building_ref}</td><td><bdi className="num">{fmtNum(b.distance_m)}</bdi> מ׳{b.overlaps_plan ? ' (בתוך הקו הכחול)' : ''}</td><td>עד {b.band_m} מ׳</td></tr>)}</tbody>
+                </table>
+                <p className="evidence">{impacts.disclaimer}</p>
+              </>
+            )}
+        </section>
+
+        <section aria-labelledby="pp-docs">
+          <h3 id="pp-docs">מסמכים ומקור רשמי</h3>
+          {d.documents.length ? <ul>{d.documents.map((x: any) => <li key={x.id}><a href={x.official_url} target="_blank" rel="noopener noreferrer">{x.doc_type}</a></li>)}</ul>
+            : <div className="gap-box small">מסמכי התוכנית (תקנון, תשריט) טרם נקלטו. ניתן לפתוח אותם במבא"ת.</div>}
+          <div className="actions" style={{ marginTop: 8 }}>
+            {p.official_url && <a className="btn" href={p.official_url} target="_blank" rel="noopener noreferrer"><IconExternal size={18} />פתיחה במבא"ת</a>}
+          </div>
+          <p className="evidence">{p.source_attribution} · רישיון {p.source_license} · נקלט {fmtDateTime(p.first_seen_at)} · נראה לאחרונה {fmtDateTime(p.last_seen_at)}</p>
+          <p className="evidence">{p.coverage_note}</p>
+        </section>
+
+        <section>
+          <div className="actions">
+            <button className="btn primary" onClick={openCase} disabled={busy}>{d.cases?.[0] ? 'מעבר לתיק הפעולה' : busy ? 'פותח…' : 'פתיחת תיק פעולה'}</button>
+          </div>
+        </section>
+      </>}
+    </aside>
+  );
+}
