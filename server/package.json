@@ -9,7 +9,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "member": "tsx src/admin/members.ts",
-    "dev-token": "tsx src/admin/dev-token.ts"
+    "dev-token": "tsx src/admin/dev-token.ts",
+    "precedents": "tsx src/admin/precedents.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",
