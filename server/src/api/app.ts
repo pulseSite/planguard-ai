@@ -10,6 +10,7 @@ import { runScan } from '../worker/scan.ts';
 import { syncPlanFeatures } from '../worker/features.ts';
 import { israelDate } from '../lib/time.ts';
 import { renderCaseReport } from './report.ts';
+import { syncLocalNotices } from '../worker/localNotices.ts';
 import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, evidenceHash, monthlyBudgetUsd, AI_MODEL } from '../ai/objections.ts';
 
 const DEFAULT_BANDS = [50, 100, 200, 500];
@@ -287,6 +288,24 @@ export async function buildApp(): Promise<FastifyInstance> {
         .send(file.content);
     });
 
+    // Local committees' notices still inside a typical objection window (הקלה/שימוש חורג: 14 days; deposits: 60).
+    r.get<{ Querystring: { committee?: string; kind?: string; q?: string } }>('/api/local-notices', (req) => asUser(req, async (c) => {
+      const args: unknown[] = [];
+      const where = [`(n.publication_date >= (now() at time zone 'Asia/Jerusalem')::date - case when n.doc_type like '%הפקד%' then 60 else 21 end)`];
+      if (req.query.committee) { args.push(Number(req.query.committee)); where.push(`n.committee_id = $${args.length}`); }
+      if (req.query.kind === 'plan' || req.query.kind === 'request') { args.push(req.query.kind); where.push(`n.kind = $${args.length}`); }
+      if (req.query.q) { args.push(`%${req.query.q.slice(0, 60)}%`); where.push(`(n.entity_number ilike $${args.length} or n.description ilike $${args.length} or n.doc_type ilike $${args.length})`); }
+      const items = await c.query(`
+        select n.id, n.kind, n.entity_number, n.publication_date, n.doc_type, n.description, n.pdf_url, n.first_seen_at,
+               k.id as committee_id, coalesce(k.name, k.folder) as committee, p.plan_number
+          from local_notices n join local_committees k on k.id = n.committee_id left join plans p on p.id = n.plan_id
+         where ${where.join(' and ')} order by n.publication_date desc, n.id desc limit 500`, args);
+      const committees = await c.query(`select id, coalesce(name, folder) as name, last_checked_at, last_status from local_committees where active order by 2`);
+      const coverage = await c.query(`select count(*) filter (where active)::int as active, count(*) filter (where last_status = 'blocked')::int as blocked,
+                                             max(last_checked_at) as last_checked_at from local_committees`);
+      return { items: items.rows, committees: committees.rows, coverage: coverage.rows[0] };
+    }));
+
     r.get<{ Params: { number: string } }>('/api/plans/:number/features.geojson', (req) => asUser(req, async (c) => {
       const res = await c.query(`
         select json_build_object('type','FeatureCollection','features', coalesce(json_agg(json_build_object(
@@ -531,6 +550,9 @@ export async function buildApp(): Promise<FastifyInstance> {
         const d = new Date(`${israelDate()}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - 3);
         await syncPlanFeatures({ since: d.toISOString().slice(0, 10), relevantFrom: relevantFrom(), log: (m) => app.log.info(m) });
         await analyzePendingPlans({ relevantFrom: relevantFrom(), limit: 60, log: (m) => app.log.info(m) });
+        // Local committees' own notices (הקלה, שימוש חורג, deposits): last two weeks, slowly, one committee at a time.
+        const f = new Date(`${israelDate()}T12:00:00Z`); f.setUTCDate(f.getUTCDate() - 14);
+        await syncLocalNotices({ from: f.toISOString().slice(0, 10), to: israelDate(), log: (m) => app.log.info(m) });
       })
       .catch((e) => app.log.error(e))
       .finally(() => { running = null; });

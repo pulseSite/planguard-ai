@@ -8,6 +8,7 @@ import { PlanPanel } from './components/PlanPanel';
 import { CasesView, SourcesView, SettingsView } from './components/Views';
 import { Login } from './components/Login';
 import { CommandPalette } from './components/CommandPalette';
+import { LocalNotices } from './components/LocalNotices';
 import { IconBell, IconCase, IconList, IconMap, IconMoon, IconPanel, IconRadar, IconSearch, IconSettings, IconSource, IconSun } from './components/icons';
 
 export interface AppConfig {
@@ -20,7 +21,7 @@ export interface AppConfig {
   basemapLight: string;
 }
 
-export type View = 'radar' | 'cases' | 'sources' | 'settings';
+export type View = 'radar' | 'local' | 'cases' | 'sources' | 'settings';
 export type MobileTab = 'list' | 'map';
 
 export interface Selection { planNumber: string; lon?: number | null; lat?: number | null; source: 'map' | 'list' | 'search' }
@@ -97,7 +98,8 @@ export function App({ config }: { config: AppConfig }) {
   if (!me) return <div {...rootProps}><div className="state" role="status">טוען הרשאות…</div></div>;
 
   const nav: { id: View; label: string; icon: ReactElement }[] = [
-    { id: 'radar', label: 'רדאר', icon: <IconRadar /> },
+    { id: 'radar', label: 'תוכניות', icon: <IconRadar /> },
+    { id: 'local', label: 'פרסומי ועדות', icon: <IconList /> },
     { id: 'cases', label: 'תיקים', icon: <IconCase /> },
     { id: 'sources', label: 'מקורות', icon: <IconSource /> },
     { id: 'settings', label: 'הגדרות', icon: <IconSettings /> },
@@ -155,6 +157,8 @@ export function App({ config }: { config: AppConfig }) {
           </>
         ) : view === 'cases' ? (
           <CasesView api={api} openCaseId={caseToOpen} onOpenPlan={(n) => { setView('radar'); select({ planNumber: n, source: 'list' }); }} onChanged={refreshStats} />
+        ) : view === 'local' ? (
+          <LocalNotices api={api} onOpenPlan={(n) => { setView('radar'); select({ planNumber: n, source: 'list' }); }} />
         ) : view === 'sources' ? (
           <SourcesView api={api} />
         ) : (
