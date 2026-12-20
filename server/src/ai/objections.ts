@@ -49,6 +49,7 @@ Rules:
 - Do not identify or guess at individuals, residents, phone numbers or who lives where. Describe affected parties only by type.
 - This is a draft for professional review, not legal advice. For each point say what must be checked in the official plan documents.
 - Typical grounds worth considering when the data supports them: loss or reduction of open/public space; added density, height or building rights; demolition or eviction marks; new or cancelled roads, rails, access; tree uprooting; heritage or antiquities; flood zones and infrastructure lines (electricity, gas, fuel); change of designation; easements (זיקת הנאה); unification and re-parcelling (איחוד וחלוקה); procedural issues visible in the dates.
+- If the status mentions 77/78, this is an early notice that a plan is being prepared (with possible limits on permits meanwhile); formal objections open only after deposit. Frame points as issues to raise early with the committee and to watch for at deposit.
 - Prefer fewer, well-supported points over many speculative ones. If the data is too thin, return few or no points and explain the gaps.`;
 
 interface Evidence { id: string; label: string; value: unknown; source: string }
@@ -209,7 +210,7 @@ export async function analyzePendingPlans(opts: { relevantFrom?: string; limit?:
   const rows = await withService((c) => c.query<{ id: number }>(
     `select p.id from plans p
       where p.source_id = 'xplan' and p.features_checked_at is not null
-        and ($1::date is null or p.last_publication_date >= $1::date)
+        and ($1::date is null or (p.last_publication_date >= $1::date or (p.status like '%77/78%' and p.source_updated_at >= $1::date)))
         and not exists (select 1 from plan_ai_analyses a where a.plan_id = p.id and a.status = 'failed' and a.created_at > now() - interval '1 day')
       order by (p.last_publication_date + 60 < (now() at time zone 'Asia/Jerusalem')::date), p.last_publication_date asc
       limit $2`, [opts.relevantFrom ?? null, opts.limit ?? 50]));

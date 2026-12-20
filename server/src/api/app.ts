@@ -36,7 +36,12 @@ const relevantFrom = (): string | undefined => {
   const v = process.env.PLANS_SINCE;
   return v && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v) ? v : undefined;
 };
-const relevantSql = (alias = 'p') => (relevantFrom() ? `${alias}.last_publication_date >= '${relevantFrom()}'::date` : 'true');
+// Relevant = published since the window start, or an early section 77/78 notice (planning preparation, before deposit)
+// updated since then: those have no publication date yet but are the earliest warning of a coming plan.
+const relevantSql = (alias = 'p') => {
+  const d = relevantFrom();
+  return d ? `(${alias}.last_publication_date >= '${d}'::date or (${alias}.status like '%77/78%' and ${alias}.source_updated_at >= '${d}'::date))` : 'true';
+};
 
 const planListQuery = z.object({
   scope: z.enum(['relevant', 'all']).default('relevant'),

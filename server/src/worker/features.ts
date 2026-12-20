@@ -27,7 +27,7 @@ export async function syncPlanFeatures(opts: { since: string; relevantFrom?: str
   const log = opts.log ?? (() => {});
   const targets = await withService((c) => c.query<{ plan_number: string }>(
     `select plan_number from plans where source_id = 'xplan'
-       and ($1::date is null or last_publication_date >= $1::date)
+       and ($1::date is null or (last_publication_date >= $1::date or (status like '%77/78%' and source_updated_at >= $1::date)))
        and (features_checked_at is null or source_updated_at >= $2::date)
      order by last_publication_date desc nulls last limit $3`,
     [opts.relevantFrom ?? null, opts.since, opts.limit ?? 5000]));
@@ -73,7 +73,7 @@ async function storeFeatures(byPlan: Map<string, Row[]>, relevantFrom: string | 
     const did = await withService(async (c) => {
       const p = await c.query<{ id: number; features_hash: string | null }>(
         `select id, features_hash from plans where source_id = 'xplan' and plan_number = $1
-           and ($2::date is null or last_publication_date >= $2::date) for update`, [planNumber, relevantFrom ?? null]);
+           and ($2::date is null or (last_publication_date >= $2::date or (status like '%77/78%' and source_updated_at >= $2::date))) for update`, [planNumber, relevantFrom ?? null]);
       const plan = p.rows[0];
       if (!plan) return false;
       if (plan.features_hash === hash) {

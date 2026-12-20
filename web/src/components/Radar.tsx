@@ -145,6 +145,7 @@ export function Radar(props: {
             onClick={() => props.onSelect({ planNumber: it.plan_number, lon: it.lon, lat: it.lat, source: 'list' })}>
             <span className="t">{it.name ?? it.plan_number}</span>
             <span className="m"><bdi className="num ltr">{it.plan_number}</bdi><span>{it.municipality ?? it.district}</span><span>{it.status}</span></span>
+            {!it.last_publication_date && String(it.status ?? '').includes('77/78') && <span className="m"><span className="status-chip">התראה מוקדמת: תוכנית בהכנה (סעיף 77/78), טרם הופקדה</span></span>}
             {it.last_publication_date && <span className="m"><span>פורסמה {fmtDate(it.last_publication_date)}</span>
               {(() => {
                 // A deadline from the source is shown only while it is still ahead. Otherwise an estimate:
