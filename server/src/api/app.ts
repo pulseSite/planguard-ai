@@ -41,9 +41,13 @@ const publishedSql = (alias = 'p') => {
   const d = relevantFrom();
   return d ? `(${alias}.last_publication_date >= '${d}'::date or (${alias}.status like '%77/78%' and ${alias}.source_updated_at >= '${d}'::date))` : 'true';
 };
-// Actionable (the default list) = published plans that can still be acted on: in deposit for objections,
-// or an early 77/78 notice (plan in preparation). Approved plans are excluded unless asked for by status.
-const ACTIONABLE = (alias = 'p') => `(${alias}.status like '%הפקדה%' or ${alias}.status like '%77/78%')`;
+// Actionable = what the site shows: plans still open for objection (in deposit, deadline not passed) or an early
+// 77/78 notice (plan in preparation). Plans that can no longer be objected to are not shown (user decision 2026-12-20).
+const ACTIONABLE = (alias = 'p') => `(${alias}.status like '%77/78%' or (${alias}.status like '%הפקדה%' and (
+    -- deadline from the source still ahead, or (no source deadline) the 60-day estimate not passed by more than a week
+    exists (select 1 from objection_deadlines od where od.plan_id = ${alias}.id and od.deadline >= (now() at time zone 'Asia/Jerusalem')::date)
+    or (not exists (select 1 from objection_deadlines od where od.plan_id = ${alias}.id and od.deadline is not null)
+        and ${alias}.last_publication_date + 67 >= (now() at time zone 'Asia/Jerusalem')::date))))`;
 const relevantSql = (alias = 'p') => (relevantFrom() ? `(${publishedSql(alias)} and ${ACTIONABLE(alias)})` : 'true');
 
 const planListQuery = z.object({
@@ -64,7 +68,7 @@ function planFilters(q: z.infer<typeof planListQuery>) {
   const args: unknown[] = [];
   const add = (sql: string, v: unknown) => { args.push(v); where.push(sql.replaceAll('$?', `$${args.length}`)); };
   // An explicit status filter (e.g. אישור) searches all published plans, not only the actionable ones.
-  if (q.scope === 'published' || (q.scope === 'relevant' && q.status)) where.push(publishedSql('p'));
+  if (q.scope === 'published') where.push(publishedSql('p'));
   else if (q.scope === 'relevant') where.push(relevantSql('p'));
   if (q.district) add('p.district = $?', q.district);
   if (q.municipality) add('p.municipality = $?', q.municipality);
@@ -124,7 +128,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     r.get('/api/facets', (req) => asUser(req, async (c) => {
       const d = await c.query(`select district as v, count(*)::int n from plans p where district is not null and ${relevantSql('p')} group by 1 order by 1`);
       const m = await c.query(`select municipality as v, count(*)::int n from plans p where municipality is not null and ${relevantSql('p')} group by 1 order by 1 limit 500`);
-      const s = await c.query(`select status as v, count(*)::int n from plans p where status is not null and ${publishedSql('p')} group by 1 order by 2 desc`);
+      const s = await c.query(`select status as v, count(*)::int n from plans p where status is not null and ${relevantSql('p')} group by 1 order by 2 desc`);
       return { districts: d.rows, municipalities: m.rows, statuses: s.rows };
     }));
 
@@ -513,11 +517,13 @@ export async function buildApp(): Promise<FastifyInstance> {
   // configured Israeli local hour (DST-safe), returns 202 at once and scans in the background.
   // The deterministic run key (source + Israeli date) makes a second trigger on the same day a no-op.
   let running: Promise<unknown> | null = null;
-  app.post<{ Querystring: { force?: string } }>('/api/internal/scan', { preHandler: requireScheduler }, async (req, reply) => {
+  // Starts the daily run when it is the configured Israeli hour (or forced). Used by the scheduler endpoint and by the
+  // server's own timer, so the daily scan does not depend on an external cron. The run key makes repeats no-ops.
+  const startDailyRun = (force = false): { started: boolean; reason?: string } => {
     const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
     const scanHour = Number(process.env.SCAN_LOCAL_HOUR ?? 6);
-    if (req.query.force !== '1' && hour !== scanHour) return reply.code(200).send({ started: false, reason: `outside scan hour (${scanHour}:00 Asia/Jerusalem)` });
-    if (running) return reply.code(202).send({ started: false, reason: 'already running' });
+    if (!force && hour !== scanHour) return { started: false, reason: `outside scan hour (${scanHour}:00 Asia/Jerusalem)` };
+    if (running) return { started: false, reason: 'already running' };
     running = runScan({ trigger: 'schedule', log: (m) => app.log.info(m) })
       .then(async (r) => {
         if (r.status === 'failed' || r.status === 'skipped') return;
@@ -528,10 +534,19 @@ export async function buildApp(): Promise<FastifyInstance> {
       })
       .catch((e) => app.log.error(e))
       .finally(() => { running = null; });
-    return reply.code(202).send({ started: true });
+    return { started: true };
+  };
+  app.decorate('startDailyRun', startDailyRun);
+  app.post<{ Querystring: { force?: string } }>('/api/internal/scan', { preHandler: requireScheduler }, async (req, reply) => {
+    const r = startDailyRun(req.query.force === '1');
+    return reply.code(r.started || r.reason === 'already running' ? 202 : 200).send(r);
   });
 
   return app;
 }
 
 export { withService };
+
+declare module 'fastify' {
+  interface FastifyInstance { startDailyRun: (force?: boolean) => { started: boolean; reason?: string } }
+}

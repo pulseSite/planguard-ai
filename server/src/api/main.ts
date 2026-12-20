@@ -40,6 +40,17 @@ app.get('/robots.txt', async (_req, reply) => reply.type('text/plain').send('Use
 
 await app.listen({ port: config.port(), host: '0.0.0.0' });
 
+// Built-in daily schedule: every 10 minutes check whether it is the scan hour (Asia/Jerusalem). The daily run key
+// makes repeats within the hour no-ops, and an external scheduler calling /api/internal/scan is still supported.
+if (process.env.INTERNAL_SCHEDULER !== '0') {
+  setInterval(() => {
+    try {
+      const r = app.startDailyRun();
+      if (r.started) app.log.info('daily run started by the built-in scheduler');
+    } catch (e) { app.log.error(e); }
+  }, 10 * 60 * 1000).unref();
+}
+
 // Coverage window: PLANS_SINCE=YYYY-MM-DD keeps only plans updated in XPLAN on or after that date
 // (plus everything from then on, via the daily scan). Older plans are removed unless a case uses them;
 // they are public data and can be reloaded by lowering PLANS_SINCE.
