@@ -1,0 +1,17 @@
+{
+  "name": "planguard-ai",
+  "private": true,
+  "version": "0.1.0",
+  "description": "PlanGuard AI — ניטור שינויים תכנוניים בישראל",
+  "workspaces": ["server", "web"],
+  "scripts": {
+    "db:local": "bash scripts/db-local.sh",
+    "dev:api": "npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "scan": "npm run scan -w server",
+    "test": "npm test -w server && npm test -w web",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
+    "build": "npm run build -w web"
+  },
+  "engines": { "node": ">=22" }
+}

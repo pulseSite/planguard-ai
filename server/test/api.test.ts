@@ -1,0 +1,113 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SignJWT } from 'jose';
+import { resetTestDb, sql, fixtureFeature, fakeFetch } from './helpers.ts';
+
+resetTestDb('planguard_test_api');
+process.env.SUPABASE_JWT_SECRET = 'test-secret-test-secret-test-secret-123';
+process.env.SCHEDULER_TOKEN = 'x'.repeat(40);
+process.env.LOG_LEVEL = 'silent';
+const { buildApp } = await import('../src/api/app.ts');
+const { runScan } = await import('../src/worker/scan.ts');
+const { closePool } = await import('../src/lib/db.ts');
+
+const app = await buildApp();
+const tok = (sub: string) => new SignJWT({ role: 'authenticated' }).setProtectedHeader({ alg: 'HS256' }).setSubject(sub)
+  .setAudience('authenticated').setExpirationTime('1h').sign(new TextEncoder().encode(process.env.SUPABASE_JWT_SECRET));
+const call = async (method: string, url: string, token?: string, body?: unknown) => {
+  const r = await app.inject({ method: method as any, url, headers: token ? { authorization: `Bearer ${token}` } : {}, payload: body as any });
+  return { status: r.statusCode, json: () => r.json(), body: r.body };
+};
+
+let A = '', B = '', OUT = '';
+let tA = '', tB = '', tOut = '';
+beforeAll(async () => {
+  [A, B, OUT] = (await sql<{ id: string }>("insert into auth.users (email) values ('a@x.test'), ('b@x.test'), ('out@x.test') returning id")).map((r) => r.id);
+  const [wa, wb] = (await sql<{ id: string }>("insert into workspaces (name) values ('A'), ('B') returning id")).map((r) => r.id);
+  await sql("insert into memberships (user_id, workspace_id, role) values ($1, $2, 'owner'), ($3, $4, 'owner')", [A, wa, B, wb]);
+  [tA, tB, tOut] = await Promise.all([tok(A), tok(B), tok(OUT)]);
+  await runScan({ trigger: 'test', where: '1=1', isFixture: true, fetchImpl: fakeFetch([
+    fixtureFeature(),
+    fixtureFeature({ objectid: 5, pl_number: 'תמל/ 9/ 1', pl_name: 'תוכנית עם לוכסן (fixture)' }),
+  ]) });
+});
+afterAll(async () => { await app.close(); await closePool(); });
+
+describe('auth & RLS', () => {
+  it('rejects requests without a token', async () => {
+    expect((await call('GET', '/api/plans')).status).toBe(401);
+  });
+  it('rejects a forged token', async () => {
+    const bad = await new SignJWT({}).setProtectedHeader({ alg: 'HS256' }).setSubject(A).setAudience('authenticated').sign(new TextEncoder().encode('wrong-secret-wrong-secret-wrong'));
+    expect((await call('GET', '/api/plans', bad)).status).toBe(401);
+  });
+  it('a valid but uninvited user is refused', async () => {
+    expect((await call('GET', '/api/me', tOut)).status).toBe(403);
+    expect((await call('GET', '/api/plans', tOut)).status).toBe(403);
+    expect((await call('GET', '/api/events', tOut)).status).toBe(403);
+  });
+  it('RLS alone hides data from non-members and anon (database level, without the API)', async () => {
+    const pg = (await import('pg')).default;
+    const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await c.connect();
+    const countAs = async (sub: string, table: string) => {
+      await c.query('begin');
+      await c.query('set local role authenticated');
+      await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub })]);
+      const n = (await c.query(`select count(*)::int n from ${table}`)).rows[0].n;
+      await c.query('rollback');
+      return n;
+    };
+    expect(await countAs(OUT, 'plans')).toBe(0);
+    expect(await countAs(OUT, 'events')).toBe(0);
+    expect(await countAs(A, 'plans')).toBe(2);
+    // a member cannot write public planning data
+    await c.query('begin'); await c.query('set local role authenticated');
+    await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: A })]);
+    await expect(c.query("update plans set name = 'x'")).rejects.toThrow(/permission denied/);
+    await c.query('rollback');
+    await c.query('begin'); await c.query('set local role anon');
+    await expect(c.query('select * from plans')).rejects.toThrow(/permission denied/);
+    await c.query('rollback');
+    await c.end();
+  });
+  it('members read plans; plan numbers with slashes work', async () => {
+    const r = await call('GET', '/api/plans', tA);
+    expect(r.status).toBe(200);
+    expect(r.json().items).toHaveLength(2);
+    const p = await call('GET', `/api/plans/${encodeURIComponent('תמל/ 9/ 1')}`, tA);
+    expect(p.status).toBe(200);
+    expect(p.json().plan.name).toContain('לוכסן');
+  });
+  it('cases are isolated per workspace', async () => {
+    const created = await call('POST', '/api/cases', tA, { plan_number: 'FIXTURE-001' });
+    expect(created.status).toBe(200);
+    const id = created.json().id;
+    expect((await call('GET', '/api/cases', tA)).json().items).toHaveLength(1);
+    expect((await call('GET', '/api/cases', tB)).json().items).toHaveLength(0);
+    expect((await call('GET', `/api/cases/${id}`, tB)).status).toBe(404);
+    expect((await call('PATCH', `/api/cases/${id}`, tB, { status: 'closed' })).status).toBe(404);
+    expect((await call('PATCH', `/api/cases/${id}`, tA, { status: 'in_review' })).json().status).toBe('in_review');
+    const exp = await call('POST', `/api/cases/${id}/export`, tA);
+    expect(exp.status).toBe(200);
+    expect(exp.body).toContain('dir="rtl"');
+    expect(exp.body).toContain('FIXTURE-001');
+  });
+  it('impacts endpoint says explicitly when there is no buildings layer', async () => {
+    const r = await call('GET', '/api/plans/FIXTURE-001/impacts', tA);
+    expect(r.json().coverage).toBe('no_buildings_layer');
+    expect(r.json().items).toEqual([]);
+  });
+  it('impacts measure distance to the boundary in metres', async () => {
+    await sql(`insert into sources (id, name, kind, base_url, license, attribution, coverage_note) values ('test_buildings','fixture','file','https://example.test','test','fixture','fixture')`);
+    // Building 30 m east of the plan's east edge (x = 180100), inside the 50 m band.
+    await sql(`insert into spatial_buildings (source_id, building_ref, geom_itm, geom) select 'test_buildings', 'b1', g, st_transform(g, 4326)
+               from (select st_multi(st_setsrid(st_makeenvelope(180130, 650040, 180140, 650050), 2039)) g) x`);
+    const r = (await call('GET', '/api/plans/FIXTURE-001/impacts', tA)).json();
+    expect(r.coverage).toBe('ok');
+    expect(Number(r.items[0].distance_m)).toBeCloseTo(30, 1);
+    expect(r.items[0].band_m).toBe(50);
+  });
+  it('scheduler endpoint refuses user tokens', async () => {
+    expect((await call('POST', '/api/internal/scan', tA)).status).toBe(401);
+  });
+});

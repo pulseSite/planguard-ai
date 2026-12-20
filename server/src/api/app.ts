@@ -1,0 +1,375 @@
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import cors from '@fastify/cors';
+import { z } from 'zod';
+import type pg from 'pg';
+import { withUser, withService } from '../lib/db.ts';
+import { config } from '../lib/config.ts';
+import { requireScheduler, requireUser } from './auth.ts';
+import { runScan } from '../worker/scan.ts';
+import { renderCaseReport } from './report.ts';
+
+const DEFAULT_BANDS = [50, 100, 200, 500];
+
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+async function workspaceOf(c: pg.PoolClient): Promise<string> {
+  const r = await c.query<{ workspace_id: string }>(
+    'select workspace_id from memberships where user_id = auth.uid() and active order by created_at limit 1');
+  if (!r.rows[0]) throw new HttpError(403, 'המשתמש אינו מורשה למערכת');
+  return r.rows[0].workspace_id;
+}
+
+const asUser = <T>(req: FastifyRequest, fn: (c: pg.PoolClient) => Promise<T>) => withUser(req.user!.id, async (c) => {
+  await workspaceOf(c); // every member route requires an active membership
+  return fn(c);
+});
+
+const planListQuery = z.object({
+  district: z.string().max(40).optional(),
+  municipality: z.string().max(80).optional(),
+  status: z.string().max(60).optional(),
+  q: z.string().max(100).optional(),
+  updated_since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  bbox: z.string().regex(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/).optional(),
+  open_objections: z.enum(['1']).optional(),
+  cursor: z.coerce.number().int().positive().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+function planFilters(q: z.infer<typeof planListQuery>) {
+  const where: string[] = ['true'];
+  const args: unknown[] = [];
+  const add = (sql: string, v: unknown) => { args.push(v); where.push(sql.replaceAll('$?', `$${args.length}`)); };
+  if (q.district) add('p.district = $?', q.district);
+  if (q.municipality) add('p.municipality = $?', q.municipality);
+  if (q.status) add('p.status = $?', q.status);
+  if (q.updated_since) add('p.source_updated_at >= $?::date', q.updated_since);
+  if (q.q) add("(p.plan_number ilike $? || '%' or p.name ilike '%' || $? || '%' or p.municipality ilike $? || '%')", q.q.replace(/[%_]/g, ''));
+  if (q.bbox) {
+    const [w, so, e, n] = q.bbox.split(',').map(Number);
+    args.push(w, so, e, n);
+    const k = args.length;
+    where.push(`p.geom && st_makeenvelope($${k - 3}, $${k - 2}, $${k - 1}, $${k}, 4326)`);
+  }
+  if (q.open_objections) where.push(`exists (select 1 from objection_deadlines d where d.plan_id = p.id and d.deadline >= (now() at time zone 'Asia/Jerusalem')::date)`);
+  return { where: where.join(' and '), args };
+}
+
+export async function buildApp(): Promise<FastifyInstance> {
+  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info', redact: ['req.headers.authorization'] } });
+  await app.register(cors, { origin: config.allowedOrigins(), credentials: false, methods: ['GET', 'POST', 'PATCH'] });
+
+  app.setErrorHandler((err, _req, reply) => {
+    if (err instanceof HttpError) return reply.code(err.status).send({ error: err.message });
+    if (err instanceof z.ZodError) return reply.code(400).send({ error: 'פרמטרים לא תקינים', issues: err.issues });
+    app.log.error(err);
+    return reply.code(500).send({ error: 'שגיאת שרת' });
+  });
+
+  app.get('/api/health', async () => ({ ok: true }));
+
+  // ─────────── everything below requires a signed-in, invited member ───────────
+  app.register(async (r) => {
+    r.addHook('preHandler', requireUser);
+
+    r.get('/api/me', (req) => withUser(req.user!.id, async (c) => {
+      const m = await c.query(`select m.workspace_id, m.role, w.name from memberships m join workspaces w on w.id = m.workspace_id where m.user_id = auth.uid() and m.active`);
+      if (!m.rowCount) throw new HttpError(403, 'המשתמש אינו מורשה למערכת');
+      return { user: { id: req.user!.id, email: req.user!.email }, workspaces: m.rows };
+    }));
+
+    r.get('/api/stats', (req) => asUser(req, async (c) => {
+      const s = await c.query(`
+        select
+          (select count(*) from events where event_type = 'plan_new' and detected_at > now() - interval '7 days')::int as new_plans_7d,
+          (select count(*) from events where event_type in ('status_changed','deposited','approved') and detected_at > now() - interval '7 days')::int as status_updates_7d,
+          (select count(distinct plan_id) from objection_deadlines where deadline >= (now() at time zone 'Asia/Jerusalem')::date)::int as open_deadlines,
+          (select count(distinct plan_id) from objection_deadlines where deadline >= (now() at time zone 'Asia/Jerusalem')::date and verification_state = 'verified')::int as open_deadlines_verified,
+          (select count(*) from cases where status <> 'closed')::int as active_cases,
+          (select count(*) from plans)::int as plans_total,
+          (select max(finished_at) from scan_runs where status in ('succeeded','partial')) as last_scan_at`);
+      return s.rows[0];
+    }));
+
+    r.get('/api/facets', (req) => asUser(req, async (c) => {
+      const d = await c.query(`select district as v, count(*)::int n from plans where district is not null group by 1 order by 1`);
+      const m = await c.query(`select municipality as v, count(*)::int n from plans where municipality is not null group by 1 order by 2 desc limit 300`);
+      const s = await c.query(`select status as v, count(*)::int n from plans where status is not null group by 1 order by 2 desc`);
+      return { districts: d.rows, municipalities: m.rows, statuses: s.rows };
+    }));
+
+    r.get('/api/plans', (req) => asUser(req, async (c) => {
+      const q = planListQuery.parse(req.query);
+      const f = planFilters(q);
+      const args = [...f.args];
+      let cursorSql = '';
+      if (q.cursor) { args.push(q.cursor); cursorSql = ` and p.id < $${args.length}`; }
+      args.push(q.limit + 1);
+      const rows = await c.query(`
+        select p.id, p.plan_number, p.name, p.district, p.municipality, p.committee, p.status, p.stage, p.official_url,
+               p.source_updated_at, p.last_seen_at, p.is_fixture, p.geom_quality,
+               st_x(st_pointonsurface(p.geom)) as lon, st_y(st_pointonsurface(p.geom)) as lat,
+               (select json_build_object('deadline', d.deadline, 'state', d.verification_state)
+                  from objection_deadlines d where d.plan_id = p.id order by d.deadline desc limit 1) as objection
+          from plans p where ${f.where}${cursorSql}
+         order by p.id desc limit $${args.length}`, args);
+      const more = rows.rows.length > q.limit;
+      const items = rows.rows.slice(0, q.limit);
+      return { items, next_cursor: more ? items[items.length - 1].id : null };
+    }));
+
+    // Viewport GeoJSON for the map: simplified geometries, capped, never the whole country at once.
+    r.get('/api/plans.geojson', (req) => asUser(req, async (c) => {
+      const q = planListQuery.extend({ zoom: z.coerce.number().min(0).max(22).default(12) }).parse(req.query);
+      if (!q.bbox) throw new HttpError(400, 'bbox נדרש');
+      const f = planFilters(q);
+      const tolerance = q.zoom >= 15 ? 0 : q.zoom >= 13 ? 0.00002 : q.zoom >= 11 ? 0.0001 : 0.0005;
+      const args = [...f.args, tolerance];
+      const res = await c.query(`
+        select json_build_object('type','FeatureCollection','features', coalesce(json_agg(json_build_object(
+          'type','Feature','id', p.id,
+          'geometry', st_asgeojson(st_simplifypreservetopology(p.geom, $${args.length}), 6)::json,
+          'properties', json_build_object('id', p.id, 'plan_number', p.plan_number, 'name', p.name, 'status', p.status, 'stage', p.stage,
+                                          'is_fixture', p.is_fixture)
+        )), '[]'::json), 'truncated', count(*) >= 1500) as fc
+        from (select * from plans p where ${f.where} and p.geom is not null order by p.source_updated_at desc nulls last limit 1500) p`, args);
+      return res.rows[0].fc;
+    }));
+
+    r.get<{ Params: { number: string } }>('/api/plans/:number', (req) => asUser(req, async (c) => {
+      const p = await c.query(`
+        select p.*, st_asgeojson(p.geom, 6)::json as geometry, st_area(p.geom_itm) as area_m2_computed,
+               s.name as source_name, s.license as source_license, s.attribution as source_attribution, s.coverage_note
+          from plans p join sources s on s.id = p.source_id where p.plan_number = $1
+          order by p.source_id limit 1`, [req.params.number]);
+      const plan = p.rows[0];
+      if (!plan) throw new HttpError(404, 'תוכנית לא נמצאה');
+      delete plan.geom; delete plan.geom_itm;
+      const [versions, facts, deadlines, events, documents, cases] = await Promise.all([
+        c.query('select id, captured_at, canonical_hash, raw_reference, fields_json from plan_versions where plan_id = $1 order by captured_at desc', [plan.id]),
+        c.query('select field, state, value, unit, confidence, source_field, source_document_id, page_or_section, explanation from extracted_facts where plan_id = $1 order by state, field', [plan.id]),
+        c.query('select publication_date, deadline, source_field, source_url, verification_state, checked_at from objection_deadlines where plan_id = $1 order by deadline desc', [plan.id]),
+        c.query('select id, event_type, title, detail, source_date, detected_at, significance from events where plan_id = $1 order by detected_at desc, id desc', [plan.id]),
+        c.query('select id, official_url, doc_type, published_at, extraction_status, storage_path is not null as stored from documents where plan_id = $1 order by published_at desc nulls last', [plan.id]),
+        c.query('select id, title, status from cases where plan_id = $1', [plan.id]),
+      ]);
+      return { plan, versions: versions.rows, facts: facts.rows, deadlines: deadlines.rows, events: events.rows, documents: documents.rows, cases: cases.rows };
+    }));
+
+    r.get<{ Params: { number: string }; Querystring: { bands?: string } }>('/api/plans/:number/impacts', (req) => asUser(req, async (c) => {
+      const bands = (req.query.bands ?? '').split(',').map(Number).filter((n) => n > 0 && n <= 2000).sort((a, b) => a - b);
+      const useBands = bands.length ? bands : DEFAULT_BANDS;
+      const max = useBands[useBands.length - 1]!;
+      const p = await c.query<{ id: string; has_geom: boolean }>('select id, geom_itm is not null as has_geom from plans where plan_number = $1 limit 1', [req.params.number]);
+      if (!p.rows[0]) throw new HttpError(404, 'תוכנית לא נמצאה');
+      if (!p.rows[0].has_geom) return { bands: useBands, coverage: 'no_plan_geometry', items: [] };
+      const coverage = await c.query<{ n: number }>(`
+        select count(*)::int n from spatial_buildings b, plans p
+         where p.id = $1 and st_dwithin(b.geom_itm, p.geom_itm, $2)`, [p.rows[0].id, max]);
+      const layer = await c.query(`select s.id, s.name, s.license from sources s where exists (select 1 from spatial_buildings b where b.source_id = s.id)`);
+      if (!layer.rowCount) return { bands: useBands, coverage: 'no_buildings_layer', items: [] };
+      // Minimum distance to the plan boundary (not centroid), measured in EPSG:2039 metres.
+      const items = await c.query(`
+        select b.id, b.building_ref, b.public_address, b.parcel_reference, b.building_type, b.source_id, b.source_timestamp,
+               round(st_distance(b.geom_itm, p.geom_itm)::numeric, 1) as distance_m,
+               st_intersects(b.geom_itm, p.geom_itm) as overlaps_plan,
+               st_x(st_pointonsurface(b.geom)) as lon, st_y(st_pointonsurface(b.geom)) as lat
+          from spatial_buildings b, plans p
+         where p.id = $1 and st_dwithin(b.geom_itm, p.geom_itm, $2)
+         order by distance_m limit 500`, [p.rows[0].id, max]);
+      return {
+        bands: useBands,
+        coverage: coverage.rows[0]!.n ? 'ok' : 'no_buildings_in_range',
+        buildings_sources: layer.rows,
+        disclaimer: 'הטווחים הם סינון מרחבי בלבד ואינם קביעה של פגיעה. כל השפעה היא "השפעה אפשרית" הדורשת בדיקה מקצועית.',
+        items: items.rows.map((b) => ({ ...b, band_m: useBands.find((x) => Number(b.distance_m) <= x) })),
+      };
+    }));
+
+    r.get<{ Params: { number: string } }>('/api/plans/:number/documents', (req) => asUser(req, async (c) => {
+      const d = await c.query(`select d.* from documents d join plans p on p.id = d.plan_id where p.plan_number = $1 order by d.published_at desc nulls last`, [req.params.number]);
+      return { items: d.rows };
+    }));
+
+    const eventsQuery = z.object({
+      type: z.string().max(200).optional(),
+      district: z.string().max(40).optional(),
+      municipality: z.string().max(80).optional(),
+      significance: z.enum(['high', 'medium', 'low']).optional(),
+      since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      q: z.string().max(100).optional(),
+      cursor: z.coerce.number().int().positive().optional(),
+      limit: z.coerce.number().int().min(1).max(200).default(50),
+    });
+    r.get('/api/events', (req) => asUser(req, async (c) => {
+      const q = eventsQuery.parse(req.query);
+      const where = ['true'];
+      const args: unknown[] = [];
+      const add = (sql: string, v: unknown) => { args.push(v); where.push(sql.replaceAll('$?', `$${args.length}`)); };
+      if (q.type) add('e.event_type = any($?)', q.type.split(','));
+      if (q.district) add('p.district = $?', q.district);
+      if (q.municipality) add('p.municipality = $?', q.municipality);
+      if (q.significance) add('e.significance = $?', q.significance);
+      if (q.since) add('e.detected_at >= $?::date', q.since);
+      if (q.q) add("(p.plan_number ilike $? || '%' or p.name ilike '%' || $? || '%')", q.q.replace(/[%_]/g, ''));
+      if (q.cursor) add('e.id < $?', q.cursor);
+      args.push(q.limit + 1);
+      const rows = await c.query(`
+        select e.id, e.event_type, e.title, e.detail, e.source_date, e.detected_at, e.significance, e.source_id,
+               p.plan_number, p.name as plan_name, p.district, p.municipality, p.status, p.official_url, p.is_fixture,
+               st_x(st_pointonsurface(p.geom)) as lon, st_y(st_pointonsurface(p.geom)) as lat
+          from events e join plans p on p.id = e.plan_id
+         where ${where.join(' and ')}
+         order by e.id desc limit $${args.length}`, args);
+      const more = rows.rows.length > q.limit;
+      const items = rows.rows.slice(0, q.limit);
+      return { items, next_cursor: more ? items[items.length - 1].id : null };
+    }));
+
+    r.get('/api/alerts', (req) => asUser(req, async (c) => {
+      const a = await c.query(`
+        select a.id, a.created_at, a.acknowledged_at, e.event_type, e.title, e.significance, p.plan_number, p.name as plan_name, p.municipality, w.name as watchlist
+          from alerts a join events e on e.id = a.event_id join plans p on p.id = e.plan_id left join watchlists w on w.id = a.watchlist_id
+         order by a.acknowledged_at nulls first, a.created_at desc limit 200`);
+      return { items: a.rows, unread: a.rows.filter((x) => !x.acknowledged_at).length };
+    }));
+
+    r.post<{ Params: { id: string } }>('/api/alerts/:id/ack', (req) => asUser(req, async (c) => {
+      const u = await c.query('update alerts set acknowledged_at = now(), acknowledged_by = auth.uid() where id = $1 and acknowledged_at is null returning id', [req.params.id]);
+      return { ok: true, updated: u.rowCount };
+    }));
+
+    // ─────────── Watchlists ───────────
+    const watchBody = z.object({
+      name: z.string().min(1).max(80),
+      rules: z.object({
+        districts: z.array(z.string().max(40)).max(20).optional(),
+        municipalities: z.array(z.string().max(80)).max(50).optional(),
+        event_types: z.array(z.string().max(40)).max(10).optional(),
+        min_significance: z.enum(['high', 'medium', 'low']).optional(),
+        plan_numbers: z.array(z.string().max(80)).max(100).optional(),
+      }),
+    });
+    r.get('/api/watchlists', (req) => asUser(req, async (c) => ({ items: (await c.query('select * from watchlists order by created_at')).rows })));
+    r.post('/api/watchlists', (req) => asUser(req, async (c) => {
+      const b = watchBody.parse(req.body);
+      const ws = await workspaceOf(c);
+      const w = await c.query('insert into watchlists (workspace_id, name, rules, created_by) values ($1, $2, $3, auth.uid()) returning *', [ws, b.name, JSON.stringify(b.rules)]);
+      return w.rows[0];
+    }));
+
+    // ─────────── Cases ───────────
+    r.get('/api/cases', (req) => asUser(req, async (c) => {
+      const rows = await c.query(`
+        select k.*, p.plan_number, p.name as plan_name, p.municipality,
+               (select count(*) from case_tasks t where t.case_id = k.id and not t.done)::int as open_tasks
+          from cases k join plans p on p.id = k.plan_id order by k.updated_at desc`);
+      return { items: rows.rows };
+    }));
+
+    r.post('/api/cases', (req) => asUser(req, async (c) => {
+      const b = z.object({ plan_number: z.string().min(1).max(80), title: z.string().min(1).max(200).optional() }).parse(req.body);
+      const ws = await workspaceOf(c);
+      const p = await c.query<{ id: string; name: string | null }>('select id, name from plans where plan_number = $1 limit 1', [b.plan_number]);
+      if (!p.rows[0]) throw new HttpError(404, 'תוכנית לא נמצאה');
+      const k = await c.query(`insert into cases (workspace_id, plan_id, title, owner_user_id, created_by) values ($1, $2, $3, auth.uid(), auth.uid()) returning *`,
+        [ws, p.rows[0].id, b.title ?? `תיק: ${p.rows[0].name ?? b.plan_number}`]);
+      const defaults = ['אימות מועד ההתנגדות מול הפרסום הרשמי (רשומות / עיתונות)', 'הורדת תקנון ותשריט ממבא"ת ובדיקת מצב מאושר מול מוצע', 'בחינת השפעות אפשריות על מבנים סמוכים', 'העברה לבדיקת בעל מקצוע מוסמך'];
+      for (const t of defaults) await c.query('insert into case_tasks (case_id, workspace_id, title) values ($1, $2, $3)', [k.rows[0].id, ws, t]);
+      await c.query('insert into audit_events (workspace_id, actor, action, object_ref) values ($1, auth.uid(), $2, $3)', [ws, 'case.create', `case:${k.rows[0].id}`]);
+      return k.rows[0];
+    }));
+
+    r.get<{ Params: { id: string } }>('/api/cases/:id', (req) => asUser(req, async (c) => {
+      if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new HttpError(404, 'תיק לא נמצא');
+      const k = await c.query('select k.*, p.plan_number, p.name as plan_name, p.official_url from cases k join plans p on p.id = k.plan_id where k.id = $1', [req.params.id]);
+      if (!k.rows[0]) throw new HttpError(404, 'תיק לא נמצא');
+      const [tasks, notes, contacts] = await Promise.all([
+        c.query('select * from case_tasks where case_id = $1 order by created_at', [req.params.id]),
+        c.query('select * from case_notes where case_id = $1 order by created_at desc', [req.params.id]),
+        c.query('select * from case_contacts where case_id = $1 order by created_at', [req.params.id]),
+      ]);
+      return { case: k.rows[0], tasks: tasks.rows, notes: notes.rows, contacts: contacts.rows };
+    }));
+
+    r.patch<{ Params: { id: string } }>('/api/cases/:id', (req) => asUser(req, async (c) => {
+      const b = z.object({
+        title: z.string().min(1).max(200).optional(),
+        status: z.enum(['open', 'in_review', 'professional_review', 'closed']).optional(),
+        professional_review_due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+      }).parse(req.body);
+      const k = await c.query(`update cases set title = coalesce($2, title), status = coalesce($3, status),
+          professional_review_due = case when $4::boolean then $5::date else professional_review_due end, updated_at = now()
+        where id = $1 returning *`,
+        [req.params.id, b.title ?? null, b.status ?? null, b.professional_review_due !== undefined, b.professional_review_due ?? null]);
+      if (!k.rows[0]) throw new HttpError(404, 'תיק לא נמצא');
+      await c.query('insert into audit_events (workspace_id, actor, action, object_ref) values ($1, auth.uid(), $2, $3)', [k.rows[0].workspace_id, 'case.update', `case:${req.params.id}`]);
+      return k.rows[0];
+    }));
+
+    r.post<{ Params: { id: string } }>('/api/cases/:id/tasks', (req) => asUser(req, async (c) => {
+      const b = z.object({ title: z.string().min(1).max(300), due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.body);
+      const k = await c.query<{ workspace_id: string }>('select workspace_id from cases where id = $1', [req.params.id]);
+      if (!k.rows[0]) throw new HttpError(404, 'תיק לא נמצא');
+      return (await c.query('insert into case_tasks (case_id, workspace_id, title, due_date) values ($1, $2, $3, $4) returning *', [req.params.id, k.rows[0].workspace_id, b.title, b.due_date ?? null])).rows[0];
+    }));
+
+    r.patch<{ Params: { id: string; taskId: string } }>('/api/cases/:id/tasks/:taskId', (req) => asUser(req, async (c) => {
+      const b = z.object({ done: z.boolean() }).parse(req.body);
+      const t = await c.query('update case_tasks set done = $3 where id = $2 and case_id = $1 returning *', [req.params.id, req.params.taskId, b.done]);
+      if (!t.rows[0]) throw new HttpError(404, 'משימה לא נמצאה');
+      return t.rows[0];
+    }));
+
+    r.post<{ Params: { id: string } }>('/api/cases/:id/notes', (req) => asUser(req, async (c) => {
+      const b = z.object({ kind: z.enum(['note', 'call', 'meeting', 'draft_letter']).default('note'), body: z.string().min(1).max(20000) }).parse(req.body);
+      const k = await c.query<{ workspace_id: string }>('select workspace_id from cases where id = $1', [req.params.id]);
+      if (!k.rows[0]) throw new HttpError(404, 'תיק לא נמצא');
+      return (await c.query('insert into case_notes (case_id, workspace_id, kind, body, author) values ($1, $2, $3, $4, auth.uid()) returning *', [req.params.id, k.rows[0].workspace_id, b.kind, b.body])).rows[0];
+    }));
+
+    r.post<{ Params: { id: string } }>('/api/cases/:id/export', async (req, reply) => {
+      const html = await asUser(req, async (c) => {
+        const k = await c.query('select k.*, p.plan_number from cases k join plans p on p.id = k.plan_id where k.id = $1', [req.params.id]);
+        if (!k.rows[0]) throw new HttpError(404, 'תיק לא נמצא');
+        const plan = await c.query(`select p.*, s.name as source_name, s.license, s.attribution from plans p join sources s on s.id = p.source_id where p.id = $1`, [k.rows[0].plan_id]);
+        const [facts, deadlines, events, tasks, notes] = await Promise.all([
+          c.query('select * from extracted_facts where plan_id = $1 order by state, field', [k.rows[0].plan_id]),
+          c.query('select * from objection_deadlines where plan_id = $1', [k.rows[0].plan_id]),
+          c.query('select * from events where plan_id = $1 order by detected_at', [k.rows[0].plan_id]),
+          c.query('select * from case_tasks where case_id = $1 order by created_at', [req.params.id]),
+          c.query("select kind, body, created_at from case_notes where case_id = $1 order by created_at", [req.params.id]),
+        ]);
+        await c.query('insert into audit_events (workspace_id, actor, action, object_ref) values ($1, auth.uid(), $2, $3)', [k.rows[0].workspace_id, 'case.export', `case:${req.params.id}`]);
+        return renderCaseReport({ kase: k.rows[0], plan: plan.rows[0], facts: facts.rows, deadlines: deadlines.rows, events: events.rows, tasks: tasks.rows, notes: notes.rows });
+      });
+      return reply.type('text/html; charset=utf-8').header('Content-Disposition', `attachment; filename="planguard-case-${req.params.id.slice(0, 8)}.html"`).send(html);
+    });
+
+    r.get('/api/health/sources', (req) => asUser(req, async (c) => {
+      const s = await c.query(`
+        select s.id, s.name, s.base_url, s.license, s.attribution, s.coverage_note, s.enabled,
+               sc.last_success_at, sc.last_attempt_at, sc.last_error, sc.cursor_value,
+               (select count(*) from plans p where p.source_id = s.id)::int as plans_stored,
+               (select json_agg(r order by r.started_at desc) from (
+                  select id, trigger, status, started_at, finished_at, items_seen, items_new, items_changed, items_unchanged,
+                         events_created, duplicates_skipped, jsonb_array_length(errors) as error_count
+                    from scan_runs where source_id = s.id order by started_at desc limit 10) r) as recent_runs,
+               (select json_agg(x order by x.n desc) from (select district, count(*)::int n from plans where source_id = s.id group by district) x) as by_district
+          from sources s left join source_cursors sc on sc.source_id = s.id order by s.id`);
+      return { items: s.rows };
+    }));
+  });
+
+  // ─────────── Scheduler only ───────────
+  app.post('/api/internal/scan', { preHandler: requireScheduler }, async () => {
+    const res = await runScan({ trigger: 'schedule', log: (m) => app.log.info(m) });
+    return res;
+  });
+
+  return app;
+}
+
+export { withService };
