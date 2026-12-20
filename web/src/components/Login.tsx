@@ -1,6 +1,10 @@
 import { useState } from 'react';
 import type { Auth } from '../lib/auth';
 
+/** A plain username maps to an internal address; Supabase Auth needs an email-shaped identifier. */
+export const USERNAME_DOMAIN = 'planguard.local';
+export const toLoginEmail = (v: string) => (v.includes('@') ? v.trim() : `${v.trim().toLowerCase()}@${USERNAME_DOMAIN}`);
+
 export function Login({ auth }: { auth: Auth }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -11,7 +15,7 @@ export function Login({ auth }: { auth: Auth }) {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true); setMsg(null);
-    try { await auth.signInWithPassword(email, password); }
+    try { await auth.signInWithPassword(toLoginEmail(email), password); }
     catch (err: any) { setMsg({ kind: 'err', text: err.message }); }
     finally { setBusy(false); }
   };
@@ -31,8 +35,8 @@ export function Login({ auth }: { auth: Auth }) {
         ) : (
           <>
             <div className="field">
-              <label htmlFor="l-email">דוא"ל</label>
-              <input id="l-email" type="email" autoComplete="email" dir="ltr" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              <label htmlFor="l-email">שם משתמש</label>
+              <input id="l-email" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} dir="ltr" value={email} onChange={(e) => setEmail(e.target.value)} required />
             </div>
             <div className="field">
               <label htmlFor="l-pw">סיסמה</label>
@@ -42,7 +46,7 @@ export function Login({ auth }: { auth: Auth }) {
         )}
         <div className="actions">
           <button className="btn primary" type="submit" disabled={busy || (!dev && !password)}>{busy ? 'מתחבר…' : 'כניסה'}</button>
-          {!dev && (
+          {!dev && email.includes('@') && (
             <button className="btn" type="button" disabled={busy || !email} onClick={async () => {
               setBusy(true); setMsg(null);
               try { await auth.sendMagicLink(email); setMsg({ kind: 'ok', text: 'אם הכתובת מוזמנת, נשלח אליה קישור כניסה.' }); }
