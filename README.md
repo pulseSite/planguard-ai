@@ -57,7 +57,9 @@ PLANGUARD_DEV_TOKEN=<token> npm run e2e -w web   # Playwright + axe ב-1440/768/
 ## סריקה יומית
 המתזמן (Supabase Cron, `db/ops/supabase_cron.sql`) שולח בקשה כל שעה; השרת מתחיל ריצה רק ב-06:00–06:59 שעון ישראל (`SCAN_LOCAL_HOUR`), כך ששעון קיץ/חורף לא מזיז אותה. מפתח הריצה (מקור + תאריך ישראלי) מונע ריצה כפולה, וריצה שנכשלה ממשיכה מאותו מפתח. הסריקה רצה בשרת גם כשהאתר סגור.
 
-## פריסה (לאחר אישור עלות)
+## פריסה
+מדריך Railway צעד-אחר-צעד: [docs/deploy-railway.md](docs/deploy-railway.md).
+
 1. Supabase: פרויקט חדש → להריץ את `db/migrations/*.sql` (בלי `db/local`) → Auth: לכבות הרשמה ציבורית, להזמין את שני המשתמשים.
 2. שרת API: `Dockerfile` (שירות אחד ל-API ול-worker) בכל ספק שמריץ קונטיינר קבוע, עם המשתנים מ-`.env.example`.
 3. `npm run member -w server -- create-workspace` ו-`add --email ...` לכל משתמש.

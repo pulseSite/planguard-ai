@@ -7,7 +7,12 @@ pg.types.setTypeParser(1082, (v) => v);
 let pool: pg.Pool | undefined;
 
 export function getPool(): pg.Pool {
-  pool ??= new pg.Pool({ connectionString: config.databaseUrl(), max: 10 });
+  // Supabase requires TLS. DATABASE_SSL=no-verify encrypts without checking the CA chain
+  // (Supabase's CA is not in Node's default store); set DATABASE_SSL_CA to a PEM to verify fully.
+  const sslMode = process.env.DATABASE_SSL;
+  const ca = process.env.DATABASE_SSL_CA;
+  const ssl = ca ? { ca, rejectUnauthorized: true } : sslMode === 'no-verify' ? { rejectUnauthorized: false } : undefined;
+  pool ??= new pg.Pool({ connectionString: config.databaseUrl().replace(/[?&]sslmode=[^&]*/, ''), max: 10, ...(ssl ? { ssl } : {}) });
   return pool;
 }
 
