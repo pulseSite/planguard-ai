@@ -49,3 +49,13 @@ export async function requireScheduler(req: FastifyRequest, reply: FastifyReply)
   const b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return reply.code(401).send({ error: 'unauthorized' });
 }
+
+/** Israeli relay endpoints: constant-time comparison against RELAY_TOKEN. */
+export async function requireRelay(req: FastifyRequest, reply: FastifyReply) {
+  const expected = process.env.RELAY_TOKEN ?? '';
+  const got = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
+  if (expected.length < 32) return reply.code(503).send({ error: 'relay not configured' });
+  const a = Buffer.from(got);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return reply.code(401).send({ error: 'unauthorized' });
+}

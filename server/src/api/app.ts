@@ -5,13 +5,15 @@ import { z } from 'zod';
 import type pg from 'pg';
 import { withUser, withService } from '../lib/db.ts';
 import { config } from '../lib/config.ts';
-import { requireScheduler, requireUser } from './auth.ts';
+import { requireRelay, requireScheduler, requireUser } from './auth.ts';
+import { readFile } from 'node:fs/promises';
 import { runScan } from '../worker/scan.ts';
 import { syncPlanFeatures } from '../worker/features.ts';
 import { israelDate } from '../lib/time.ts';
 import { renderCaseReport } from './report.ts';
 import { renderPlanReport } from './planReport.ts';
-import { syncLocalNotices } from '../worker/localNotices.ts';
+import { syncLocalNotices, planLocalJobs, ingestRelayedHtml, LOCAL_DELAY_MS, MAX_SITE_ID } from '../worker/localNotices.ts';
+import { SourceUnavailableError } from '../sources/xplan.ts';
 import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, evidenceHash, monthlyBudgetUsd, AI_MODEL } from '../ai/objections.ts';
 
 const DEFAULT_BANDS = [50, 100, 200, 500];
@@ -598,13 +600,41 @@ export async function buildApp(): Promise<FastifyInstance> {
         await analyzePendingPlans({ relevantFrom: relevantFrom(), limit: 60, log: (m) => app.log.info(m) });
         // Local committees' own notices (הקלה, שימוש חורג, deposits): last two weeks, slowly, one committee at a time.
         const f = new Date(`${israelDate()}T12:00:00Z`); f.setUTCDate(f.getUTCDate() - 14);
-        await syncLocalNotices({ from: f.toISOString().slice(0, 10), to: israelDate(), log: (m) => app.log.info(m) });
+        if (relayEnabled()) app.log.info('local notices: read by the relay in Israel (06:40)');
+        else await syncLocalNotices({ from: f.toISOString().slice(0, 10), to: israelDate(), log: (m) => app.log.info(m) });
       })
       .catch((e) => app.log.error(e))
       .finally(() => { running = null; });
     return { started: true };
   };
   app.decorate('startDailyRun', startDailyRun);
+  // Relay in Israel: the committees' service doesn't answer servers abroad, so a small Israeli server fetches the
+  // public pages we list here and posts them back. Parsing, checks and storage stay here.
+  app.get('/api/internal/relay/local-jobs', { preHandler: requireRelay }, async () => {
+    const to = israelDate();
+    const hasRead = await withService(async (c) => (await c.query<{ n: number }>("select count(*)::int n from local_committees where active and last_status in ('ok','empty')")).rows[0]!.n);
+    const f = new Date(`${to}T12:00:00Z`); f.setUTCDate(f.getUTCDate() - (hasRead ? 14 : 30));
+    const from = f.toISOString().slice(0, 10);
+    return { from, to, delay_ms: LOCAL_DELAY_MS, jobs: await planLocalJobs(from, to, 8) };
+  });
+  app.post('/api/internal/relay/local-result', { preHandler: requireRelay, bodyLimit: 5 * 1024 * 1024 }, async (req) => {
+    const b = z.object({ site_id: z.number().int().min(1).max(MAX_SITE_ID), status: z.number().int().min(0).max(999),
+      html: z.string().max(4_500_000).nullable().optional(), error: z.string().max(500).nullable().optional() }).parse(req.body);
+    try {
+      const out = await ingestRelayedHtml(b.site_id, b.html ?? null, b.status, b.error ?? undefined);
+      req.log.info(`local notices (relay): site ${b.site_id} → ${out.stored} new${out.discovered ? ', new committee' : ''}`);
+      return { stored: out.stored, stop: false };
+    } catch (e) {
+      if (e instanceof SourceUnavailableError) { req.log.info(`local notices (relay): stopped, ${e.message}`); return { stored: 0, stop: true, reason: e.message }; }
+      throw e;
+    }
+  });
+  // The relay's own files (public, no secrets): install script and the relay program.
+  for (const name of ['setup.sh', 'complot-relay.mjs']) {
+    app.get(`/relay/${name}`, async (_req, reply) => reply.type('text/plain; charset=utf-8')
+      .send(await readFile(new URL(`../../relay/${name}`, import.meta.url))));
+  }
+
   app.post<{ Querystring: { force?: string } }>('/api/internal/scan', { preHandler: requireScheduler }, async (req, reply) => {
     const r = startDailyRun(req.query.force === '1');
     return reply.code(r.started || r.reason === 'already running' ? 202 : 200).send(r);
@@ -614,6 +644,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 }
 
 export { withService };
+export const relayEnabled = () => (process.env.RELAY_TOKEN ?? '').length >= 32;
 
 declare module 'fastify' {
   interface FastifyInstance { startDailyRun: (force?: boolean) => { started: boolean; reason?: string } }
