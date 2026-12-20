@@ -101,8 +101,9 @@ async function upsertPlan(
   const planSql = `
     with g as (
       select case when jsonb_array_length($14::jsonb) = 0 then null else
-        st_multi(st_collectionextract(st_union(array(
-          select st_makevalid(st_setsrid(st_geomfromgeojson(x::text), 2039)) from jsonb_array_elements($14::jsonb) x)), 3))
+        -- Set the SRID again on the result: some PostGIS builds (e.g. Supabase) drop it in union/extract.
+        st_setsrid(st_multi(st_collectionextract(st_union(array(
+          select st_makevalid(st_setsrid(st_geomfromgeojson(x::text), 2039)) from jsonb_array_elements($14::jsonb) x)), 3)), 2039)
       end as itm
     )
     insert into plans (source_id, plan_number, external_id, name, district, municipality, committee, status, stage,
