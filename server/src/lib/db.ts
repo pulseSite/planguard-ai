@@ -12,7 +12,11 @@ export function getPool(): pg.Pool {
   const sslMode = process.env.DATABASE_SSL;
   const ca = process.env.DATABASE_SSL_CA;
   const ssl = ca ? { ca, rejectUnauthorized: true } : sslMode === 'no-verify' ? { rejectUnauthorized: false } : undefined;
-  pool ??= new pg.Pool({ connectionString: config.databaseUrl().replace(/[?&]sslmode=[^&]*/, ''), max: 10, ...(ssl ? { ssl } : {}) });
+  if (!pool) {
+    pool = new pg.Pool({ connectionString: config.databaseUrl().replace(/[?&]sslmode=[^&]*/, ''), max: 10, ...(ssl ? { ssl } : {}) });
+    // An idle client dropped by the server must not crash the process.
+    pool.on('error', (e) => console.error('pg pool error:', e.message));
+  }
   return pool;
 }
 
