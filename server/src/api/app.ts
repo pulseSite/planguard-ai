@@ -6,7 +6,10 @@ import { withUser, withService } from '../lib/db.ts';
 import { config } from '../lib/config.ts';
 import { requireScheduler, requireUser } from './auth.ts';
 import { runScan } from '../worker/scan.ts';
+import { syncPlanFeatures } from '../worker/features.ts';
+import { israelDate } from '../lib/time.ts';
 import { renderCaseReport } from './report.ts';
+import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, evidenceHash, monthlyBudgetUsd, AI_MODEL } from '../ai/objections.ts';
 
 const DEFAULT_BANDS = [50, 100, 200, 500];
 
@@ -26,7 +29,15 @@ const asUser = <T>(req: FastifyRequest, fn: (c: pg.PoolClient) => Promise<T>) =>
   return fn(c);
 });
 
+/** Relevance date: plans officially published on/after it (objection period may still be open). Unset = everything. */
+const relevantFrom = (): string | undefined => {
+  const v = process.env.PLANS_SINCE;
+  return v && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v) ? v : undefined;
+};
+const relevantSql = (alias = 'p') => (relevantFrom() ? `${alias}.last_publication_date >= '${relevantFrom()}'::date` : 'true');
+
 const planListQuery = z.object({
+  scope: z.enum(['relevant', 'all']).default('relevant'),
   district: z.string().max(40).optional(),
   municipality: z.string().max(80).optional(),
   status: z.string().max(60).optional(),
@@ -42,6 +53,7 @@ function planFilters(q: z.infer<typeof planListQuery>) {
   const where: string[] = ['true'];
   const args: unknown[] = [];
   const add = (sql: string, v: unknown) => { args.push(v); where.push(sql.replaceAll('$?', `$${args.length}`)); };
+  if (q.scope !== 'all') where.push(relevantSql('p'));
   if (q.district) add('p.district = $?', q.district);
   if (q.municipality) add('p.municipality = $?', q.municipality);
   if (q.status) add('p.status = $?', q.status);
@@ -87,7 +99,8 @@ export async function buildApp(): Promise<FastifyInstance> {
           (select count(*) from events where event_type in ('status_changed','deposited','approved') and detected_at > now() - interval '7 days')::int as status_updates_7d,
           (select count(distinct plan_id) from objection_deadlines where deadline >= (now() at time zone 'Asia/Jerusalem')::date)::int as open_deadlines,
           (select count(distinct plan_id) from objection_deadlines where deadline >= (now() at time zone 'Asia/Jerusalem')::date and verification_state = 'verified')::int as open_deadlines_verified,
-          (select count(*) from plans where status = 'הפקדה להתנגדויות/השגות')::int as in_deposit,
+          (select count(*) from plans p where p.status = 'הפקדה להתנגדויות/השגות' and ${relevantSql('p')})::int as in_deposit,
+          (select count(*) from plans p where ${relevantSql('p')})::int as plans_relevant,
           (select count(*) from cases where status <> 'closed')::int as active_cases,
           (select count(*) from plans)::int as plans_total,
           (select max(finished_at) from scan_runs where status in ('succeeded','partial')) as last_scan_at`);
@@ -95,9 +108,9 @@ export async function buildApp(): Promise<FastifyInstance> {
     }));
 
     r.get('/api/facets', (req) => asUser(req, async (c) => {
-      const d = await c.query(`select district as v, count(*)::int n from plans where district is not null group by 1 order by 1`);
-      const m = await c.query(`select municipality as v, count(*)::int n from plans where municipality is not null group by 1 order by 1 limit 500`);
-      const s = await c.query(`select status as v, count(*)::int n from plans where status is not null group by 1 order by 2 desc`);
+      const d = await c.query(`select district as v, count(*)::int n from plans p where district is not null and ${relevantSql('p')} group by 1 order by 1`);
+      const m = await c.query(`select municipality as v, count(*)::int n from plans p where municipality is not null and ${relevantSql('p')} group by 1 order by 1 limit 500`);
+      const s = await c.query(`select status as v, count(*)::int n from plans p where status is not null and ${relevantSql('p')} group by 1 order by 2 desc`);
       return { districts: d.rows, municipalities: m.rows, statuses: s.rows };
     }));
 
@@ -110,12 +123,12 @@ export async function buildApp(): Promise<FastifyInstance> {
       args.push(q.limit + 1, offset);
       const rows = await c.query(`
         select p.id, p.plan_number, p.name, p.district, p.municipality, p.committee, p.status, p.stage, p.official_url,
-               p.source_updated_at, p.last_seen_at, p.is_fixture, p.geom_quality,
+               p.source_updated_at, p.last_publication_date, p.last_seen_at, p.is_fixture, p.geom_quality,
                st_x(st_pointonsurface(p.geom)) as lon, st_y(st_pointonsurface(p.geom)) as lat,
                (select json_build_object('deadline', d.deadline, 'state', d.verification_state)
                   from objection_deadlines d where d.plan_id = p.id order by d.deadline desc limit 1) as objection
           from plans p where ${f.where}
-         order by p.source_updated_at desc nulls last, p.id desc limit $${args.length - 1} offset $${args.length}`, args);
+         order by p.last_publication_date desc nulls last, p.source_updated_at desc nulls last, p.id desc limit $${args.length - 1} offset $${args.length}`, args);
       const more = rows.rows.length > q.limit;
       const items = rows.rows.slice(0, q.limit);
       return { items, next_cursor: more ? offset + q.limit : null };
@@ -157,6 +170,68 @@ export async function buildApp(): Promise<FastifyInstance> {
         c.query('select id, title, status from cases where plan_id = $1', [plan.id]),
       ]);
       return { plan, versions: versions.rows, facts: facts.rows, deadlines: deadlines.rows, events: events.rows, documents: documents.rows, cases: cases.rows };
+    }));
+
+    // What the plan itself marks, from XPLAN's per-plan layers: land designations and entities
+    // (e.g. "מבנה להריסה", "דרך לביטול", "עץ לעקירה"). The plan's statements, worded as "השפעה אפשרית".
+    r.get<{ Params: { number: string } }>('/api/plans/:number/features', (req) => asUser(req, async (c) => {
+      const p = await c.query<{ id: number; features_checked_at: string | null }>(
+        "select id, features_checked_at from plans where plan_number = $1 order by source_id limit 1", [req.params.number]);
+      const plan = p.rows[0];
+      if (!plan) throw new HttpError(404, 'תוכנית לא נמצאה');
+      const landuse = await c.query(`
+        select mavat_name as name, count(*)::int as cells, round(sum(legal_area_dunam)::numeric, 3) as legal_dunam,
+               round((sum(computed_area_m2) / 1000)::numeric, 3) as computed_dunam
+          from plan_features where plan_id = $1 and layer = 'landuse' group by 1 order by sum(computed_area_m2) desc nulls last`, [plan.id]);
+      const entities = await c.query(`
+        select layer, mavat_name as name, count(*)::int as n,
+               round((sum(case when layer = 'entity_polygon' then computed_area_m2 end))::numeric, 0) as area_m2,
+               round((sum(case when layer = 'entity_line' then st_length(geom_itm) end))::numeric, 0) as length_m
+          from plan_features where plan_id = $1 and layer <> 'landuse' group by 1, 2 order by 3 desc`, [plan.id]);
+      const meta = await c.query(`select max(captured_at) as captured_at, max(source_updated_at) as source_updated_at,
+                                         array_agg(distinct source_layer_url) as sources from plan_features where plan_id = $1`, [plan.id]);
+      return { checked_at: plan.features_checked_at, ...meta.rows[0], landuse: landuse.rows, entities: entities.rows };
+    }));
+
+    // AI draft of possible objection points (draft for professional review; every point cites evidence ids).
+    r.get<{ Params: { number: string } }>('/api/plans/:number/analysis', (req) => asUser(req, async (c) => {
+      const p = await c.query<{ id: number }>("select id from plans where plan_number = $1 order by source_id limit 1", [req.params.number]);
+      const plan = p.rows[0];
+      if (!plan) throw new HttpError(404, 'תוכנית לא נמצאה');
+      const built = await buildEvidence(c, plan.id);
+      const evidence = built?.evidence ?? [];
+      const a = await c.query(`select id, input_hash, model, served_model, status, result, cost_usd, error, trigger, created_at
+                                 from plan_ai_analyses where plan_id = $1 order by (status = 'succeeded') desc, created_at desc limit 1`, [plan.id]);
+      const spent = await c.query<{ s: string | null }>(
+        "select sum(cost_usd) s from plan_ai_analyses where created_at >= date_trunc('month', now() at time zone 'Asia/Jerusalem') at time zone 'Asia/Jerusalem'");
+      const latest = a.rows[0] ?? null;
+      return {
+        enabled: aiEnabled(), model: AI_MODEL,
+        budget: { monthly_usd: monthlyBudgetUsd(), spent_usd: Number(spent.rows[0]?.s ?? 0) },
+        analysis: latest, stale: latest ? latest.input_hash !== evidenceHash(evidence) : null,
+        evidence: evidence.map((e) => ({ id: e.id, label: e.label, value: e.value, source: e.source })),
+      };
+    }));
+
+    r.post<{ Params: { number: string } }>('/api/plans/:number/analysis', (req) => asUser(req, async (c) => {
+      if (!aiEnabled()) throw new HttpError(409, 'ניתוח AI לא מופעל: חסר מפתח API בשרת');
+      const p = await c.query<{ id: number }>("select id from plans where plan_number = $1 order by source_id limit 1", [req.params.number]);
+      const plan = p.rows[0];
+      if (!plan) throw new HttpError(404, 'תוכנית לא נמצאה');
+      const recent = await c.query("select 1 from plan_ai_analyses where plan_id = $1 and trigger = 'manual' and created_at > now() - interval '10 minutes'", [plan.id]);
+      if (recent.rowCount) throw new HttpError(429, 'ניתוח ידני כבר רץ לתוכנית זו בעשר הדקות האחרונות');
+      const out = await analyzePlan(plan.id, { trigger: 'manual', force: true, log: (m) => req.log.info(m) });
+      if (out === 'budget') throw new HttpError(409, 'הגעתם לתקרת ההוצאה החודשית לניתוח AI');
+      return { status: out };
+    }));
+
+    r.get<{ Params: { number: string } }>('/api/plans/:number/features.geojson', (req) => asUser(req, async (c) => {
+      const res = await c.query(`
+        select json_build_object('type','FeatureCollection','features', coalesce(json_agg(json_build_object(
+          'type','Feature','id', f.id, 'geometry', st_asgeojson(f.geom, 6)::json,
+          'properties', json_build_object('layer', f.layer, 'name', f.mavat_name, 'cell', f.cell_num)) order by f.layer, f.id), '[]'::json)) as fc
+          from plan_features f join plans p on p.id = f.plan_id where p.plan_number = $1 and f.geom is not null`, [req.params.number]);
+      return res.rows[0].fc;
     }));
 
     r.get<{ Params: { number: string }; Querystring: { bands?: string } }>('/api/plans/:number/impacts', (req) => asUser(req, async (c) => {
@@ -386,6 +461,13 @@ export async function buildApp(): Promise<FastifyInstance> {
     if (req.query.force !== '1' && hour !== scanHour) return reply.code(200).send({ started: false, reason: `outside scan hour (${scanHour}:00 Asia/Jerusalem)` });
     if (running) return reply.code(202).send({ started: false, reason: 'already running' });
     running = runScan({ trigger: 'schedule', log: (m) => app.log.info(m) })
+      .then(async (r) => {
+        if (r.status === 'failed' || r.status === 'skipped') return;
+        // Then read what the updated plans themselves mark (land uses, buildings to demolish, ...). Overlap of 3 days.
+        const d = new Date(`${israelDate()}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - 3);
+        await syncPlanFeatures({ since: d.toISOString().slice(0, 10), relevantFrom: relevantFrom(), log: (m) => app.log.info(m) });
+        await analyzePendingPlans({ relevantFrom: relevantFrom(), limit: 60, log: (m) => app.log.info(m) });
+      })
       .catch((e) => app.log.error(e))
       .finally(() => { running = null; });
     return reply.code(202).send({ started: true });

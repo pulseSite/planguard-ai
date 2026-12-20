@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
+import { ObjectionPoints } from './ObjectionPoints';
 import type { ApiClient } from '../lib/api';
 import { EVENT_LABELS, SIG_LABELS, STATE_LABELS, daysUntil, fmtDate, fmtDateTime, fmtNum, todayIsrael } from '../lib/format';
 import { IconClose, IconExternal } from './icons';
@@ -9,17 +10,23 @@ const DATE_LABELS: Record<string, string> = {
   last_deposit: 'אחרון להפקדה', approval_discussion: 'דיון באישור', last_update: 'עדכון אחרון במקור',
 };
 
+/** Entity names in a plan that usually matter to neighbours. Shown as "השפעה אפשרית", never as harm. */
+const ATTENTION = ['הריסה', 'לביטול', 'ביטול', 'עקירה', 'להעתקה', 'עתיקות', 'ארכיאולוג', 'שימור', 'זיקת הנאה', 'פשט הצפה', 'הצפה',
+  'קו חשמל', 'קו גז', 'דלק', 'מסדרון תשתיות', 'מגבלות בניה', 'תחום השפעה', 'מנהרה', 'גשר', 'מסילה', 'הסעת המונים', 'איחוד וחלוקה'];
+
 export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: () => void; onOpenCase: (id: string) => void }) {
   const { api, planNumber } = props;
   const [d, setD] = useState<any>(null);
   const [impacts, setImpacts] = useState<any>(null);
+  const [features, setFeatures] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setD(null); setImpacts(null); setError(null);
+    setD(null); setImpacts(null); setFeatures(null); setError(null);
     const n = encodeURIComponent(planNumber);
     api.get(`/api/plans/${n}`).then(setD).catch((e) => setError(e.message));
+    api.get(`/api/plans/${n}/features`).then(setFeatures).catch(() => setFeatures({ error: true }));
     api.get(`/api/plans/${n}/impacts`).then(setImpacts).catch(() => setImpacts({ coverage: 'error', items: [] }));
   }, [api, planNumber]);
 
@@ -93,6 +100,49 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
               ))}
             </ul>
           ) : <div className="muted small">לא זוהו שינויים מאז הקליטה הראשונה.</div>}
+        </section>
+
+        <ObjectionPoints api={api} planNumber={planNumber} />
+
+        <section aria-labelledby="pp-plan-sets">
+          <h3 id="pp-plan-sets">מה התוכנית קובעת</h3>
+          {!features ? <div className="skeleton" /> : features.error ? <div className="gap-box">לא ניתן לטעון את שכבות התוכנית כרגע.</div> :
+            !features.checked_at ? <div className="gap-box">שכבות התוכנית (ייעודי קרקע וסימונים) עדיין לא נקראו מהמקור לתוכנית זו.</div> :
+            !features.landuse.length && !features.entities.length ? <div className="gap-box">XPLAN לא מפרסם ייעודי קרקע או סימונים לתוכנית זו. אין להסיק מכך שאין שינויים: יש לבדוק בתשריט ובהוראות.</div> : (
+              <>
+                {(() => {
+                  const flagged = features.entities.filter((e: any) => ATTENTION.some((w) => (e.name ?? '').includes(w)));
+                  return flagged.length ? (
+                    <div className="verify" role="note" style={{ marginBottom: 8 }}>
+                      <strong>סימונים בתוכנית עם השפעה אפשרית:</strong>
+                      <ul style={{ margin: '4px 0 0', paddingInlineStart: 18 }}>
+                        {flagged.map((e: any, i: number) => <li key={i}>{e.name}: <bdi className="num">{fmtNum(e.n)}</bdi>{e.area_m2 ? <> · <bdi className="num">{fmtNum(e.area_m2)}</bdi> מ"ר</> : null}{e.length_m ? <> · <bdi className="num">{fmtNum(e.length_m)}</bdi> מ׳</> : null}</li>)}
+                      </ul>
+                      <div className="evidence">כפי שסומן בתוכנית עצמה. השפעה אפשרית בלבד, לא קביעה של פגיעה. יש לבדוק בתשריט ובהוראות.</div>
+                    </div>
+                  ) : null;
+                })()}
+                {!!features.landuse.length && (
+                  <table className="data">
+                    <caption className="sr-only">ייעודי קרקע בתוכנית לפי XPLAN</caption>
+                    <thead><tr><th scope="col">ייעוד קרקע</th><th scope="col">תאי שטח</th><th scope="col">שטח (דונם)</th></tr></thead>
+                    <tbody>{features.landuse.map((l: any, i: number) => (
+                      <tr key={i}><td>{l.name ?? '—'}</td><td><bdi className="num">{fmtNum(l.cells)}</bdi></td>
+                        <td><bdi className="num">{fmtNum(l.legal_dunam ?? l.computed_dunam)}</bdi>{l.legal_dunam == null && l.computed_dunam != null ? ' (מחושב)' : ''}</td></tr>
+                    ))}</tbody>
+                  </table>
+                )}
+                {!!features.entities.length && (
+                  <details style={{ marginTop: 8 }}>
+                    <summary className="small">כל הסימונים בתוכנית ({fmtNum(features.entities.length)} סוגים)</summary>
+                    <table className="data"><tbody>{features.entities.map((e: any, i: number) => (
+                      <tr key={i}><td>{e.name ?? '—'}</td><td><bdi className="num">{fmtNum(e.n)}</bdi></td></tr>
+                    ))}</tbody></table>
+                  </details>
+                )}
+                <p className="evidence" style={{ marginTop: 8 }}>מקור: שכבות ייעודי קרקע וישויות של XPLAN (CC-BY) · עדכון במקור {fmtDate(features.source_updated_at)} · נקלט {fmtDateTime(features.captured_at)}</p>
+              </>
+            )}
         </section>
 
         <section aria-labelledby="pp-facts">

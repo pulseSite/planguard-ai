@@ -4,6 +4,9 @@ import { buildApp } from './app.ts';
 import { config } from '../lib/config.ts';
 import { withService } from '../lib/db.ts';
 import { runScan } from '../worker/scan.ts';
+import { syncPlanFeatures } from '../worker/features.ts';
+import { analyzePendingPlans } from '../ai/objections.ts';
+import { migrate } from '../lib/migrate.ts';
 
 const app = await buildApp();
 
@@ -44,6 +47,7 @@ const plansSince = process.env.PLANS_SINCE && /^\d{4}-\d{2}-\d{2}$/.test(process
 
 // A database error here must not take the API down: log it and keep serving /api/health.
 try {
+  await migrate(undefined, (m) => app.log.info(m));
   if (plansSince) {
     const del = await withService((c) => c.query(
       `delete from plans p where p.source_id = 'xplan' and p.is_fixture = false
@@ -57,7 +61,19 @@ try {
     "select count(*)::int n from scan_runs where source_id = 'xplan' and trigger = 'backfill' and status = 'succeeded' and cursor_from <= $1", [since])).rows[0]!.n === 0);
   if (empty && process.env.AUTO_BACKFILL !== '0') {
     app.log.info(`no finished backfill since ${since} — starting it`);
-    runScan({ trigger: 'backfill', since, log: (m) => app.log.info(m) }).catch((e) => app.log.error(e));
+    runScan({ trigger: 'backfill', since, log: (m) => app.log.info(m) })
+      .then(async (r) => {
+        if (r.status === 'failed') return;
+        await syncPlanFeatures({ since, relevantFrom: plansSince, log: (m) => app.log.info(m) });
+        await analyzePendingPlans({ relevantFrom: plansSince, limit: 60, log: (m) => app.log.info(m) });
+      })
+      .catch((e) => app.log.error(e));
+  } else if (process.env.AUTO_BACKFILL !== '0') {
+    // Plans are loaded; read per-plan layers of relevant plans never read, then draft AI analyses not yet done.
+    (async () => {
+      await syncPlanFeatures({ since: '2999-01-01', relevantFrom: plansSince, log: (m) => app.log.info(m) });
+      await analyzePendingPlans({ relevantFrom: plansSince, limit: 60, log: (m) => app.log.info(m) });
+    })().catch((e) => app.log.error(e));
   }
 } catch (e) {
   app.log.error({ err: e instanceof Error ? e.message : String(e) }, 'database check at startup failed; API keeps running');

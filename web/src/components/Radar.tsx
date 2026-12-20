@@ -145,7 +145,21 @@ export function Radar(props: {
             onClick={() => props.onSelect({ planNumber: it.plan_number, lon: it.lon, lat: it.lat, source: 'list' })}>
             <span className="t">{it.name ?? it.plan_number}</span>
             <span className="m"><bdi className="num ltr">{it.plan_number}</bdi><span>{it.municipality ?? it.district}</span><span>{it.status}</span></span>
-            {it.objection && <span className="m"><span className="sig medium">התנגדויות עד {fmtDate(it.objection.deadline)} · {it.objection.state === 'verified' ? 'אומת' : 'דרוש אימות'}</span></span>}
+            {it.last_publication_date && <span className="m"><span>פורסמה {fmtDate(it.last_publication_date)}</span>
+              {(() => {
+                // A deadline from the source is shown only while it is still ahead. Otherwise an estimate:
+                // 60 days from the later publication (planning law s.102), always marked as needing verification.
+                const today = todayIsrael();
+                if (it.objection?.deadline && it.objection.deadline >= today)
+                  return <span className="sig medium">התנגדויות עד {fmtDate(it.objection.deadline)} · {it.objection.state === 'verified' ? 'אומת' : 'דרוש אימות'}</span>;
+                if (it.status === 'הפקדה להתנגדויות/השגות') {
+                  const d = new Date(`${String(it.last_publication_date).slice(0, 10)}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + 60);
+                  const est = d.toISOString().slice(0, 10);
+                  if (est >= today) return <span className="sig medium" title="הערכה: 60 יום מהפרסום המאוחר. יש לבדוק מול הפרסום הרשמי.">התנגדויות עד כ-{fmtDate(est)} · הערכה, דרוש אימות</span>;
+                }
+                return null;
+              })()}
+            </span>}
           </button>
         ))}
         </div>}

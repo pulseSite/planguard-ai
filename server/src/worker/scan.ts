@@ -92,8 +92,11 @@ async function upsertPlan(
     [SOURCE_ID, canon.plan_number],
   );
   const prev = prevRow.rows[0];
+  const pubs = [canon.dates.newspaper_publication, canon.dates.gazette_publication].filter((d): d is string => !!d).sort();
+  const lastPublication = pubs.length ? pubs[pubs.length - 1]! : null;
   if (prev && prev.current_hash === hash) {
-    await c.query('update plans set last_seen_at = now(), source_updated_at = coalesce($2::date, source_updated_at) where id = $1', [prev.id, canon.dates.last_update]);
+    await c.query('update plans set last_seen_at = now(), source_updated_at = coalesce($2::date, source_updated_at), last_publication_date = $3::date where id = $1',
+      [prev.id, canon.dates.last_update, lastPublication]);
     return { kind: 'unchanged', eventsCreated: 0, duplicates: 0, lastUpdate: canon.dates.last_update };
   }
 
@@ -128,6 +131,7 @@ async function upsertPlan(
     canon.area_dunam, geomJson, canon.dates.last_update, hash, opts.isFixture ?? false,
   ]);
   const planId = up.rows[0]!.id;
+  await c.query('update plans set last_publication_date = $2::date where id = $1', [planId, lastPublication]);
 
   await c.query(
     `insert into plan_versions (plan_id, source_id, scan_run_id, canonical_hash, raw_reference, fields_json)

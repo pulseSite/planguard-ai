@@ -112,3 +112,53 @@ export async function* iteratePages(
     if (!page.exceededTransferLimit && page.features.length < pageSize) return;
   }
 }
+
+// ── Per-plan layers: what each plan itself marks (land designations and entities) ──
+export const XPLAN_SERVICE_URL = 'https://ags.iplan.gov.il/arcgisiplan/rest/services/PlanningPublic/Xplan/MapServer';
+export const FEATURE_LAYERS = [
+  { id: 4, kind: 'landuse' },
+  { id: 3, kind: 'entity_polygon' },
+  { id: 2, kind: 'entity_line' },
+  { id: 0, kind: 'entity_point' },
+] as const;
+export type FeatureLayerKind = (typeof FEATURE_LAYERS)[number]['kind'];
+const FEATURE_FIELDS = ['objectid', 'pl_number', 'mavat_code', 'mavat_name', 'last_update_date'];
+const DRAFTING_NOISE = ['מידות - קו', 'קווי עזר', 'בלוק מידות - מספר', 'בלוק מספר מתחם', 'בלוק שם מקום', 'בלוק מספר תכנית מאושרת'];
+const LANDUSE_EXTRA_FIELDS = ['num', 'legal_area']; // only layer 4 has them
+
+/** One page of a per-plan layer, either for plans updated since a date or for an explicit plan list. */
+export function buildLayerQueryUrl(layerId: number, opts: { sinceDate?: string; planNumbers?: string[]; offset: number; pageSize?: number }): string {
+  if (opts.sinceDate && !/^\d{4}-\d{2}-\d{2}$/.test(opts.sinceDate)) throw new Error('bad sinceDate');
+  const safe = (opts.planNumbers ?? []).filter((n) => /^[\w\-/.א-ת]+$/.test(n));
+  const base = safe.length
+    ? `pl_number in (${safe.map((n) => `'${n}'`).join(',')})`
+    : opts.sinceDate ? `last_update_date >= DATE '${opts.sinceDate}'` : '1=0';
+  // Drafting annotations (dimension lines/numbers, labels) carry no planning meaning: leave them out.
+  const where = layerId === 4 ? base : `${base} and (mavat_name is null or mavat_name not in (${DRAFTING_NOISE.map((n) => `'${n}'`).join(',')}))`;
+  const p = new URLSearchParams({
+    where,
+    outFields: (layerId === 4 ? [...FEATURE_FIELDS, ...LANDUSE_EXTRA_FIELDS] : FEATURE_FIELDS).join(','),
+    returnGeometry: 'true',
+    outSR: '2039',
+    geometryPrecision: '2',
+    orderByFields: 'objectid ASC',
+    resultOffset: String(opts.offset),
+    resultRecordCount: String(opts.pageSize ?? PAGE_SIZE),
+    f: 'geojson',
+  });
+  return `${XPLAN_SERVICE_URL}/${layerId}/query?${p.toString()}`;
+}
+
+export async function* iterateLayerPages(
+  layerId: number,
+  opts: { sinceDate?: string; planNumbers?: string[]; pageSize?: number; retryBackoffMs?: number },
+  fetchImpl: FetchLike = fetch,
+): AsyncGenerator<XplanPage> {
+  const pageSize = opts.pageSize ?? PAGE_SIZE;
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await fetchPage(buildLayerQueryUrl(layerId, { ...opts, offset, pageSize }), fetchImpl, { backoffMs: opts.retryBackoffMs ?? 2000 });
+    yield page;
+    if (page.features.length === 0) return;
+    if (!page.exceededTransferLimit && page.features.length < pageSize) return;
+  }
+}
