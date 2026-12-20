@@ -37,8 +37,8 @@ export function ObjectionPoints(props: { api: ApiClient; planNumber: string }) {
       <h3 id="pp-ai">נקודות אפשריות להתנגדות <span className="status-chip">טיוטת AI</span></h3>
       {!d ? <div className="skeleton" /> : d.error ? <div className="gap-box">לא ניתן לטעון את ניתוח ה-AI כרגע.</div> : (
         <>
-          <div className="verify">טיוטה שנוצרה אוטומטית מנתוני XPLAN בלבד, בלי התקנון וההוראות. זו אינה חוות דעת משפטית או תכנונית. יש לאמת כל נקודה מול מסמכי התוכנית הרשמיים לפני הגשה.</div>
-          {!d.enabled && <div className="gap-box">ניתוח AI עדיין לא הופעל בשרת (חסר מפתח API).</div>}
+          <div className="verify">טיוטה שנוצרה אוטומטית מנתוני מאגר התוכניות של מנהל התכנון בלבד, בלי התקנון וההוראות. זו אינה חוות דעת משפטית או תכנונית. יש לאמת כל נקודה מול מסמכי התוכנית הרשמיים לפני הגשה.</div>
+          {!d.enabled && <div className="gap-box">ניתוח AI עדיין לא הופעל בשרת (חסר מפתח החיבור למודל).</div>}
           {d.enabled && !a && <div className="gap-box">התוכנית עדיין לא נותחה. הניתוח רץ אוטומטית לפי סדר מועדי ההתנגדות, או שאפשר להריץ אותו עכשיו.</div>}
           {a && a.status !== 'succeeded' && <div className="gap-box">הניתוח האחרון לא הצליח ({fmtDateTime(a.created_at)}).</div>}
           {result && (

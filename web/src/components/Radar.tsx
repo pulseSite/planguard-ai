@@ -116,7 +116,7 @@ export function Radar(props: {
           </>}
         </div>
         <p className="small muted" style={{ margin: '8px 0 0' }} aria-live="polite">
-          {mode === 'alerts' ? 'התראות לפי רשימות המעקב' : mode === 'plans' ? (filters.inDeposit ? 'תוכניות בסטטוס הפקדה להתנגדויות לפי XPLAN (מועדים דורשים אימות)' : filters.openObjections ? 'תוכניות עם מועד התנגדות עתידי (דרוש אימות)' : filters.q ? 'תוצאות חיפוש תוכניות' : 'תוכניות לפי עדכון אחרון במקור') : 'אירועים שזוהו בסריקות'}
+          {mode === 'alerts' ? 'התראות לפי רשימות המעקב' : mode === 'plans' ? (filters.inDeposit ? 'תוכניות בהפקדה להתנגדויות לפי מאגר התוכניות של מנהל התכנון (מועדים דורשים אימות)' : filters.openObjections ? 'תוכניות עם מועד התנגדות עתידי (דרוש אימות)' : filters.q ? 'תוצאות חיפוש תוכניות' : 'תוכניות לפי עדכון אחרון במקור') : 'אירועים שזוהו בסריקות'}
           {items ? ` · ${fmtNum(items.length)}${cursor ? '+' : ''} פריטים` : ''}
         </p>
       </div>

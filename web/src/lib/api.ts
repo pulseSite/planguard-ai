@@ -6,7 +6,8 @@ export interface ApiClient {
   get<T = any>(path: string, params?: Record<string, string | number | undefined | null>): Promise<T>;
   post<T = any>(path: string, body?: unknown): Promise<T>;
   patch<T = any>(path: string, body?: unknown): Promise<T>;
-  download(path: string, filename: string): Promise<void>;
+  download(path: string, filename: string, method?: 'GET' | 'POST'): Promise<void>;
+  uploadPdf<T = any>(path: string, file: File, params?: Record<string, string>): Promise<T>;
 }
 
 export function createApi(base: string, getToken: () => Promise<string | null>): ApiClient {
@@ -34,8 +35,22 @@ export function createApi(base: string, getToken: () => Promise<string | null>):
     get: async (p, params) => (await req('GET', p, undefined, params)).json(),
     post: async (p, b) => (await req('POST', p, b ?? {})).json(),
     patch: async (p, b) => (await req('PATCH', p, b ?? {})).json(),
-    download: async (p, filename) => {
-      const blob = await (await req('POST', p, {})).blob();
+    uploadPdf: async (p, file, params) => {
+      const token = await getToken();
+      const res = await fetch(url(p, params), {
+        method: 'POST',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/pdf' },
+        body: file,
+      });
+      if (!res.ok) {
+        let msg = res.status === 413 ? 'הקובץ גדול מדי (עד 30MB)' : `שגיאה ${res.status}`;
+        try { msg = (await res.json()).error ?? msg; } catch { /* not json */ }
+        throw new ApiError(res.status, msg);
+      }
+      return res.json();
+    },
+    download: async (p, filename, method = 'POST') => {
+      const blob = await (await req(method, p, method === 'POST' ? {} : undefined)).blob();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = filename;

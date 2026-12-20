@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { ObjectionPoints } from './ObjectionPoints';
+import { PlanDocuments } from './PlanDocuments';
 import type { ApiClient } from '../lib/api';
 import { EVENT_LABELS, SIG_LABELS, STATE_LABELS, daysUntil, fmtDate, fmtDateTime, fmtNum, todayIsrael } from '../lib/format';
 import { IconClose, IconExternal } from './icons';
@@ -72,10 +73,10 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
               <div className="ok-box">אחרון להגשת התנגדויות: <strong className="num">{fmtDate(deadline.deadline)}</strong> (אומת)</div>
             ) : (
               <div className="verify" role="note">
-                לפי XPLAN: אחרון להתנגדויות <strong className="num">{fmtDate(deadline.deadline)}</strong>
+                לפי מאגר התוכניות של מנהל התכנון: אחרון להתנגדויות <strong className="num">{fmtDate(deadline.deadline)}</strong>
                 {deadline.deadline >= today ? <> (בעוד <bdi className="num">{daysUntil(deadline.deadline)}</bdi> ימים לפי המקור)</> : ' (חלף לפי המקור)'}.
                 <br /><strong>דרוש אימות</strong> מול הפרסום הרשמי (רשומות / עיתונות / אתר הוועדה) ובדיקת הארכות.
-                <div className="evidence">מקור: שדה <bdi className="ltr">pl_rejection_date</bdi> ב-XPLAN · נבדק {fmtDateTime(deadline.checked_at)}</div>
+                <div className="evidence">מקור: שדה "מועד אחרון להתנגדויות" במאגר התוכניות של מנהל התכנון · נבדק {fmtDateTime(deadline.checked_at)}</div>
               </div>
             )
           ) : (
@@ -108,7 +109,7 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
           <h3 id="pp-plan-sets">מה התוכנית קובעת</h3>
           {!features ? <div className="skeleton" /> : features.error ? <div className="gap-box">לא ניתן לטעון את שכבות התוכנית כרגע.</div> :
             !features.checked_at ? <div className="gap-box">שכבות התוכנית (ייעודי קרקע וסימונים) עדיין לא נקראו מהמקור לתוכנית זו.</div> :
-            !features.landuse.length && !features.entities.length ? <div className="gap-box">XPLAN לא מפרסם ייעודי קרקע או סימונים לתוכנית זו. אין להסיק מכך שאין שינויים: יש לבדוק בתשריט ובהוראות.</div> : (
+            !features.landuse.length && !features.entities.length ? <div className="gap-box">במאגר התוכניות של מנהל התכנון אין ייעודי קרקע או סימונים לתוכנית זו. אין להסיק מכך שאין שינויים: יש לבדוק בתשריט ובהוראות.</div> : (
               <>
                 {(() => {
                   const flagged = features.entities.filter((e: any) => ATTENTION.some((w) => (e.name ?? '').includes(w)));
@@ -124,7 +125,7 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
                 })()}
                 {!!features.landuse.length && (
                   <table className="data">
-                    <caption className="sr-only">ייעודי קרקע בתוכנית לפי XPLAN</caption>
+                    <caption className="sr-only">ייעודי קרקע בתוכנית</caption>
                     <thead><tr><th scope="col">ייעוד קרקע</th><th scope="col">תאי שטח</th><th scope="col">שטח (דונם)</th></tr></thead>
                     <tbody>{features.landuse.map((l: any, i: number) => (
                       <tr key={i}><td>{l.name ?? '—'}</td><td><bdi className="num">{fmtNum(l.cells)}</bdi></td>
@@ -140,7 +141,7 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
                     ))}</tbody></table>
                   </details>
                 )}
-                <p className="evidence" style={{ marginTop: 8 }}>מקור: שכבות ייעודי קרקע וישויות של XPLAN (CC-BY) · עדכון במקור {fmtDate(features.source_updated_at)} · נקלט {fmtDateTime(features.captured_at)}</p>
+                <p className="evidence" style={{ marginTop: 8 }}>מקור: שכבות ייעודי הקרקע והסימונים במאגר התוכניות של מנהל התכנון (מידע פתוח) · עדכון במקור {fmtDate(features.source_updated_at)} · נקלט {fmtDateTime(features.captured_at)}</p>
               </>
             )}
         </section>
@@ -149,7 +150,7 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
           <h3 id="pp-facts">מצב מאושר / מוצע (נתוני המקור)</h3>
           {d.facts.length ? (
             <table className="data">
-              <caption className="sr-only">כמויות התוכנית לפי שדות XPLAN</caption>
+              <caption className="sr-only">כמויות התוכנית</caption>
               <thead><tr><th scope="col">נתון</th><th scope="col">מצב</th><th scope="col">ערך</th></tr></thead>
               <tbody>
                 {d.facts.map((f: any, i: number) => (
@@ -158,7 +159,7 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
               </tbody>
             </table>
           ) : <div className="gap-box">אין נתוני כמויות בשדות המקור. מצב מאושר/מוצע מלא דורש חילוץ מהתקנון (טרם בוצע).</div>}
-          <p className="evidence" style={{ marginTop: 8 }}>הערכים מגיעים משדות XPLAN כפי שהם ולא נבדקו מול התקנון. מצב מאושר בתוכנית אינו בהכרח המצב הקיים בשטח.</p>
+          <p className="evidence" style={{ marginTop: 8 }}>הערכים מגיעים ממאגר התוכניות של מנהל התכנון כפי שהם ולא נבדקו מול התקנון. מצב מאושר בתוכנית אינו בהכרח המצב הקיים בשטח.</p>
         </section>
 
         <section aria-labelledby="pp-details">
@@ -193,8 +194,7 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
 
         <section aria-labelledby="pp-docs">
           <h3 id="pp-docs">מסמכים ומקור רשמי</h3>
-          {d.documents.length ? <ul>{d.documents.map((x: any) => <li key={x.id}><a href={x.official_url} target="_blank" rel="noopener noreferrer">{x.doc_type}</a></li>)}</ul>
-            : <div className="gap-box small">מסמכי התוכנית (תקנון, תשריט) טרם נקלטו. ניתן לפתוח אותם במבא"ת.</div>}
+          <PlanDocuments api={api} planNumber={planNumber} documents={d.documents} onUploaded={() => api.get(`/api/plans/${encodeURIComponent(planNumber)}`).then(setD)} />
           <div className="actions" style={{ marginTop: 8 }}>
             {p.official_url && <a className="btn" href={p.official_url} target="_blank" rel="noopener noreferrer"><IconExternal size={18} />פתיחה במבא"ת</a>}
           </div>

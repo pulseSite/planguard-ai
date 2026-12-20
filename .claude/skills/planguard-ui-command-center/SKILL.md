@@ -20,6 +20,20 @@ description: Use when designing or changing any PlanGuard screen or component (r
 - Keyboard: every control reachable, visible focus, Esc closes overlays, Ctrl/Cmd+K palette.
 - Do not move on to a second screen until the first one runs on real data (or a labelled fixture).
 
+## Wording (plain Hebrew)
+- The users are not technical. No unexplained English or system names on screen: say "מאגר התוכניות של מנהל התכנון", not XPLAN; "מפתח החיבור למודל", not API key; field names (pl_*) never appear.
+- Short sentences, one idea each. Lead with what the user can do or must check, then the detail.
+- Allowed as-is: PDF, AI (in "טיוטת AI"), units (מ"ר, דונם, KB) and plan numbers.
+- Impacts are "השפעה אפשרית"; drafts are labelled "טיוטה" and say what must be verified.
+
+## Plan card order
+1. Header: name, number, status chip, deadline (with "דרוש אימות" until verified).
+2. "נקודות אפשריות להתנגדות" (AI draft, with evidence per point).
+3. "מה התוכנית קובעת" (land uses, flagged marks).
+4. Changes timeline, facts table, nearby buildings.
+5. Documents: download stored files, upload PDF, link to the official site.
+Each section: one heading, content, then a one-line source with capture time.
+
 ## Check before done
 - Run `npm run e2e -w web` and look at the screenshots in `web/qa-screenshots/` for 1440/768/390 in dark and light.
 - No horizontal scroll, no overlaps, text contrast AA in both themes.

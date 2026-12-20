@@ -111,3 +111,30 @@ describe('auth & RLS', () => {
     expect((await call('POST', '/api/internal/scan', tA)).status).toBe(401);
   });
 });
+
+describe('plan documents and AI analysis', () => {
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
+  it('stores an uploaded PDF and serves it back to members only', async () => {
+    const up = await app.inject({ method: 'POST', url: '/api/plans/FIXTURE-001/documents?doc_type=takanon&name=%D7%AA%D7%A7%D7%A0%D7%95%D7%9F.pdf',
+      headers: { authorization: `Bearer ${tA}`, 'content-type': 'application/pdf' }, payload: pdf });
+    expect(up.statusCode).toBe(201);
+    const id = up.json().id;
+    const got = await app.inject({ method: 'GET', url: `/api/documents/${id}/file`, headers: { authorization: `Bearer ${tA}` } });
+    expect(got.statusCode).toBe(200);
+    expect(got.rawPayload.equals(pdf)).toBe(true);
+    expect((await call('GET', `/api/documents/${id}/file`, tOut)).status).toBe(403);
+    const plan = (await call('GET', '/api/plans/FIXTURE-001', tA)).json();
+    expect(plan.documents.some((d: any) => d.id === id && d.stored)).toBe(true);
+  });
+  it('rejects non-PDF uploads', async () => {
+    const r = await app.inject({ method: 'POST', url: '/api/plans/FIXTURE-001/documents', headers: { authorization: `Bearer ${tA}`, 'content-type': 'application/pdf' }, payload: Buffer.from('hello') });
+    expect(r.statusCode).toBe(400);
+  });
+  it('analysis endpoint reports disabled without a key and lists the evidence', async () => {
+    const r = (await call('GET', '/api/plans/FIXTURE-001/analysis', tA)).json();
+    expect(r.enabled).toBe(false);
+    expect(r.evidence.some((e: any) => e.id.startsWith('DOC:'))).toBe(true);
+    expect((await call('POST', '/api/plans/FIXTURE-001/analysis', tA)).status).toBe(409);
+  });
+});
+

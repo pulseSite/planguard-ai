@@ -122,7 +122,7 @@ export function MapView(props: {
         container: el.current, style, center: [34.85, 32.05], zoom: 10.5, minZoom: 6, maxZoom: 19,
         maxBounds: [[33.5, 29], [36.6, 33.8]], attributionControl: false, dragRotate: false, pitchWithRotate: false,
       });
-      map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'גבולות תוכניות: מינהל התכנון — XPLAN (CC-BY)' }), 'bottom-left');
+      map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'גבולות תוכניות: מנהל התכנון, מידע פתוח' }), 'bottom-left');
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
       map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
       mapRef.current = map;

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import { z } from 'zod';
@@ -12,6 +13,7 @@ import { renderCaseReport } from './report.ts';
 import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, evidenceHash, monthlyBudgetUsd, AI_MODEL } from '../ai/objections.ts';
 
 const DEFAULT_BANDS = [50, 100, 200, 500];
+const MAX_PDF_BYTES = 30 * 1024 * 1024; // the model reads PDFs up to 32 MB per request
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -71,6 +73,8 @@ function planFilters(q: z.infer<typeof planListQuery>) {
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info', redact: ['req.headers.authorization'] } });
+  // Plan documents are uploaded as raw PDF bytes (no multipart): the route checks the PDF signature itself.
+  app.addContentTypeParser('application/pdf', { parseAs: 'buffer', bodyLimit: MAX_PDF_BYTES }, (_req, body, done) => done(null, body));
   await app.register(cors, { origin: config.allowedOrigins(), credentials: false, methods: ['GET', 'POST', 'PATCH'] });
 
   app.setErrorHandler((err, _req, reply) => {
@@ -166,7 +170,7 @@ export async function buildApp(): Promise<FastifyInstance> {
         c.query('select field, state, value, unit, confidence, source_field, source_document_id, page_or_section, explanation from extracted_facts where plan_id = $1 order by state, field', [plan.id]),
         c.query('select publication_date, deadline, source_field, source_url, verification_state, checked_at from objection_deadlines where plan_id = $1 order by deadline desc', [plan.id]),
         c.query('select id, event_type, title, detail, source_date, detected_at, significance from events where plan_id = $1 order by detected_at desc, id desc', [plan.id]),
-        c.query('select id, official_url, doc_type, published_at, extraction_status, storage_path is not null as stored from documents where plan_id = $1 order by published_at desc nulls last', [plan.id]),
+        c.query("select id, official_url, doc_type, published_at, extraction_status, storage_path = 'db' as stored, size_bytes, created_at from documents where plan_id = $1 order by created_at desc", [plan.id]),
         c.query('select id, title, status from cases where plan_id = $1', [plan.id]),
       ]);
       return { plan, versions: versions.rows, facts: facts.rows, deadlines: deadlines.rows, events: events.rows, documents: documents.rows, cases: cases.rows };
@@ -224,6 +228,50 @@ export async function buildApp(): Promise<FastifyInstance> {
       if (out === 'budget') throw new HttpError(409, 'הגעתם לתקרת ההוצאה החודשית לניתוח AI');
       return { status: out };
     }));
+
+    // Upload a plan document (PDF) so it can be downloaded here and analyzed in full.
+    r.post<{ Params: { number: string }; Querystring: { doc_type?: string; name?: string } }>('/api/plans/:number/documents', { bodyLimit: MAX_PDF_BYTES }, async (req, reply) => {
+      const body = req.body as Buffer;
+      if (!Buffer.isBuffer(body) || body.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(400, 'יש להעלות קובץ PDF');
+      const docType = ['takanon', 'tasrit', 'nispach', 'other'].includes(req.query.doc_type ?? '') ? req.query.doc_type! : 'other';
+      const fileName = (req.query.name ?? 'document.pdf').replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 150);
+      const hash = createHash('sha256').update(body).digest('hex');
+      const out = await asUser(req, async (c) => {
+        const p = await c.query<{ id: number; official_url: string | null }>("select id, official_url from plans where plan_number = $1 order by source_id limit 1", [req.params.number]);
+        const plan = p.rows[0];
+        if (!plan) throw new HttpError(404, 'תוכנית לא נמצאה');
+        return withService(async (s) => {
+          const d = await s.query<{ id: number }>(
+            `insert into documents (plan_id, official_url, doc_type, version_hash, storage_path, mime_type, size_bytes, extraction_status, published_at)
+             values ($1, $2, $3, $4, 'db', 'application/pdf', $5, 'pending', null)
+             on conflict (plan_id, official_url, version_hash) do update set doc_type = excluded.doc_type returning id`,
+            [plan.id, plan.official_url?.startsWith('https://') ? plan.official_url : 'https://mavat.iplan.gov.il/', docType, hash, body.length]);
+          const id = d.rows[0]!.id;
+          await s.query(`insert into document_files (document_id, file_name, content, uploaded_by) values ($1, $2, $3, $4)
+                         on conflict (document_id) do update set file_name = excluded.file_name`, [id, fileName, body, req.user!.id]);
+          await s.query("insert into audit_events (actor, action, object_ref) values ($1, 'document_uploaded', $2)", [req.user!.id, `documents/${id}`]);
+          return { id, planId: plan.id };
+        });
+      });
+      // Re-analyze with the document in the background (input hash changes, so it will not be skipped).
+      analyzePlan(out.planId, { trigger: 'manual', log: (m) => req.log.info(m) }).catch((e) => req.log.error(e));
+      return reply.code(201).send({ id: out.id, analysis: aiEnabled() ? 'started' : 'disabled' });
+    });
+
+    r.get<{ Params: { id: string } }>('/api/documents/:id/file', async (req, reply) => {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) throw new HttpError(400, 'מזהה לא תקין');
+      await asUser(req, async (c) => { // membership + the document row must be visible to the member
+        const v = await c.query('select 1 from documents where id = $1', [id]);
+        if (!v.rowCount) throw new HttpError(404, 'מסמך לא נמצא');
+      });
+      const f = await withService((c) => c.query<{ file_name: string; content: Buffer }>('select file_name, content from document_files where document_id = $1', [id]));
+      const file = f.rows[0];
+      if (!file) throw new HttpError(404, 'הקובץ לא שמור במערכת');
+      return reply.header('Content-Type', 'application/pdf')
+        .header('Content-Disposition', `attachment; filename="document-${id}.pdf"; filename*=UTF-8''${encodeURIComponent(file.file_name)}`)
+        .send(file.content);
+    });
 
     r.get<{ Params: { number: string } }>('/api/plans/:number/features.geojson', (req) => asUser(req, async (c) => {
       const res = await c.query(`
