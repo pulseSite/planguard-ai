@@ -19,3 +19,4 @@ export const IconClose = P('M18 6L6 18M6 6l12 12');
 export const IconExternal = P('M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5');
 export const IconList = P('M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01');
 export const IconPanel = P('M3 4h18v16H3zM15 4v16');
+export const IconFile = P('M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 13h6M9 17h6');
