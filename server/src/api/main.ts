@@ -37,14 +37,27 @@ app.get('/robots.txt', async (_req, reply) => reply.type('text/plain').send('Use
 
 await app.listen({ port: config.port(), host: '0.0.0.0' });
 
-// First start on an empty database: load all plans once, in the background.
+// Coverage window: PLANS_SINCE=YYYY-MM-DD keeps only plans updated in XPLAN on or after that date
+// (plus everything from then on, via the daily scan). Older plans are removed unless a case uses them;
+// they are public data and can be reloaded by lowering PLANS_SINCE.
+const plansSince = process.env.PLANS_SINCE && /^\d{4}-\d{2}-\d{2}$/.test(process.env.PLANS_SINCE) ? process.env.PLANS_SINCE : undefined;
+
 // A database error here must not take the API down: log it and keep serving /api/health.
 try {
-  // "Empty" = no national backfill has ever finished, so a restart mid-backfill starts it again (upserts are idempotent).
-  const empty = await withService(async (c) => (await c.query<{ n: number }>("select count(*)::int n from scan_runs where source_id = 'xplan' and trigger = 'backfill' and status = 'succeeded'")).rows[0]!.n === 0);
+  if (plansSince) {
+    const del = await withService((c) => c.query(
+      `delete from plans p where p.source_id = 'xplan' and p.is_fixture = false
+         and (p.source_updated_at is null or p.source_updated_at < $1::date)
+         and not exists (select 1 from cases k where k.plan_id = p.id)`, [plansSince]));
+    app.log.info(`coverage window ${plansSince}: removed ${del.rowCount} older plans`);
+  }
+  // "Empty" = no backfill has finished for this window, so a restart mid-backfill starts it again (upserts are idempotent).
+  const since = plansSince ?? '2000-01-01';
+  const empty = await withService(async (c) => (await c.query<{ n: number }>(
+    "select count(*)::int n from scan_runs where source_id = 'xplan' and trigger = 'backfill' and status = 'succeeded' and cursor_from <= $1", [since])).rows[0]!.n === 0);
   if (empty && process.env.AUTO_BACKFILL !== '0') {
-    app.log.info('empty database — starting national backfill');
-    runScan({ trigger: 'backfill', since: '2000-01-01', log: (m) => app.log.info(m) }).catch((e) => app.log.error(e));
+    app.log.info(`no finished backfill since ${since} — starting it`);
+    runScan({ trigger: 'backfill', since, log: (m) => app.log.info(m) }).catch((e) => app.log.error(e));
   }
 } catch (e) {
   app.log.error({ err: e instanceof Error ? e.message : String(e) }, 'database check at startup failed; API keeps running');

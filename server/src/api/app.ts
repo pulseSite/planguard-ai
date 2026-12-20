@@ -34,7 +34,7 @@ const planListQuery = z.object({
   updated_since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   bbox: z.string().regex(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/).optional(),
   open_objections: z.enum(['1']).optional(),
-  cursor: z.coerce.number().int().positive().optional(),
+  cursor: z.coerce.number().int().min(0).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
@@ -105,20 +105,20 @@ export async function buildApp(): Promise<FastifyInstance> {
       const q = planListQuery.parse(req.query);
       const f = planFilters(q);
       const args = [...f.args];
-      let cursorSql = '';
-      if (q.cursor) { args.push(q.cursor); cursorSql = ` and p.id < $${args.length}`; }
-      args.push(q.limit + 1);
+      // Most recently updated in the source first; the cursor is an offset into that order.
+      const offset = q.cursor ?? 0;
+      args.push(q.limit + 1, offset);
       const rows = await c.query(`
         select p.id, p.plan_number, p.name, p.district, p.municipality, p.committee, p.status, p.stage, p.official_url,
                p.source_updated_at, p.last_seen_at, p.is_fixture, p.geom_quality,
                st_x(st_pointonsurface(p.geom)) as lon, st_y(st_pointonsurface(p.geom)) as lat,
                (select json_build_object('deadline', d.deadline, 'state', d.verification_state)
                   from objection_deadlines d where d.plan_id = p.id order by d.deadline desc limit 1) as objection
-          from plans p where ${f.where}${cursorSql}
-         order by p.id desc limit $${args.length}`, args);
+          from plans p where ${f.where}
+         order by p.source_updated_at desc nulls last, p.id desc limit $${args.length - 1} offset $${args.length}`, args);
       const more = rows.rows.length > q.limit;
       const items = rows.rows.slice(0, q.limit);
-      return { items, next_cursor: more ? items[items.length - 1].id : null };
+      return { items, next_cursor: more ? offset + q.limit : null };
     }));
 
     // Viewport GeoJSON for the map: simplified geometries, capped, never the whole country at once.
@@ -212,7 +212,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       significance: z.enum(['high', 'medium', 'low']).optional(),
       since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       q: z.string().max(100).optional(),
-      cursor: z.coerce.number().int().positive().optional(),
+      cursor: z.coerce.number().int().min(0).optional(),
       limit: z.coerce.number().int().min(1).max(200).default(50),
     });
     r.get('/api/events', (req) => asUser(req, async (c) => {

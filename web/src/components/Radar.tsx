@@ -30,7 +30,8 @@ export function Radar(props: {
   const [cursor, setCursor] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const mode: 'plans' | 'events' | 'alerts' = filters.alertsOnly ? 'alerts' : filters.q || filters.openObjections || filters.inDeposit ? 'plans' : 'events';
+  // Default list: plans, most recently updated in the source first. The event feed opens when an event filter is chosen.
+  const mode: 'plans' | 'events' | 'alerts' = filters.alertsOnly ? 'alerts' : !filters.q && !filters.openObjections && !filters.inDeposit && (filters.type || filters.significance || filters.since) ? 'events' : 'plans';
 
   useEffect(() => { api.get('/api/facets').then(setFacets).catch(() => {}); }, [api]);
 
@@ -84,22 +85,22 @@ export function Radar(props: {
             <option value="">כל המחוזות</option>
             {facets?.districts.map((d: any) => <option key={d.v} value={d.v}>{d.v} ({fmtNum(d.n)})</option>)}
           </select>
-          {mode === 'events' && <>
+          {mode !== 'alerts' && !filters.q && !filters.inDeposit && !filters.openObjections && <>
             <label className="sr-only" htmlFor="f-type">סוג שינוי</label>
             <select id="f-type" value={filters.type ?? ''} onChange={(e) => setFilters((f) => ({ ...f, type: e.target.value || undefined }))}>
-              <option value="">כל סוגי השינוי</option>
+              <option value="">כל התוכניות (לפי עדכון אחרון)</option>
               {Object.entries(EVENT_LABELS).filter(([k]) => k !== 'document_new').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               <option value="status_changed,deposited,approved">כל עדכוני הסטטוס</option>
             </select>
             <label className="sr-only" htmlFor="f-sig">דחיפות</label>
             <select id="f-sig" value={filters.significance ?? ''} onChange={(e) => setFilters((f) => ({ ...f, significance: e.target.value || undefined }))}>
-              <option value="">כל רמות הדחיפות</option>
+              <option value="">כל רמות הדחיפות (אירועים)</option>
               {Object.entries(SIG_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </>}
         </div>
         <p className="small muted" style={{ margin: '8px 0 0' }} aria-live="polite">
-          {mode === 'alerts' ? 'התראות לפי רשימות המעקב' : mode === 'plans' ? (filters.inDeposit ? 'תוכניות בסטטוס הפקדה להתנגדויות לפי XPLAN (מועדים דורשים אימות)' : filters.openObjections ? 'תוכניות עם מועד התנגדות עתידי (דרוש אימות)' : 'תוצאות חיפוש תוכניות') : 'אירועים שזוהו בסריקות'}
+          {mode === 'alerts' ? 'התראות לפי רשימות המעקב' : mode === 'plans' ? (filters.inDeposit ? 'תוכניות בסטטוס הפקדה להתנגדויות לפי XPLAN (מועדים דורשים אימות)' : filters.openObjections ? 'תוכניות עם מועד התנגדות עתידי (דרוש אימות)' : filters.q ? 'תוצאות חיפוש תוכניות' : 'תוכניות לפי עדכון אחרון במקור') : 'אירועים שזוהו בסריקות'}
           {items ? ` · ${fmtNum(items.length)}${cursor ? '+' : ''} פריטים` : ''}
         </p>
       </div>
