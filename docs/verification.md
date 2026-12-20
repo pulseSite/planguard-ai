@@ -24,6 +24,8 @@ Area is computed by PostGIS from the stored EPSG:2039 geometry, which confirms t
 - `npm test -w server` — 23 tests: normalisation, event rules, rerun = 0 duplicates, one change = one event, source failure recorded without advancing the cursor, same-day scheduled run resumes, RLS (uninvited user sees 0 rows, anon denied, members cannot write public data), workspace isolation of cases, 30 m boundary distance check, scheduler refuses user tokens.
 - `npm run e2e -w web` — 24 Playwright runs at 1440/768/390, dark + light, axe WCAG 2.2 AA tags: 0 serious/critical violations.
 - Real scan rerun: 40 plans → second run 40 unchanged, 0 events, 0 new versions.
+- Full national backfill (20.12.2026, ~43 min): 38,542 plans stored (38,548 source features; 6 multi-part features merged), 0 errors, 0 plans without geometry, 7 districts.
+- Daily-style run right after (`xplan:2026-12-20:schedule`): 469 plans updated since 15.12 checked, 469 unchanged, 0 events, 0 duplicates.
 
 ## Not yet verified
 - Base map tiles (OpenFreeMap) were blocked in the build sandbox; screenshots show the plans-only fallback. Real browsers load the tiles directly.
