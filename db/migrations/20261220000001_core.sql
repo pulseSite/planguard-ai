@@ -329,10 +329,11 @@ begin
     'consent_records','audit_events']
   loop
     execute format('alter table public.%I enable row level security', t);
-    execute format('alter table public.%I force row level security', t);
   end loop;
 end $$;
 
+-- RLS is enabled but not forced: the table owner (the worker's service connection) is exempt,
+-- end users always run as role `authenticated` and are fully subject to RLS.
 -- Public planning data: read-only for active members of any workspace. Only the
 -- worker (service_role, bypasses RLS) writes it; no insert/update policies exist.
 do $$
