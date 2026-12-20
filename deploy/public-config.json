@@ -1,0 +1,7 @@
+{
+  "_note": "Public values only (safe in the browser). Secrets go to the host's secret store, never here.",
+  "supabaseUrl": "https://zhizjkuiceckntbmbefq.supabase.co",
+  "supabasePublishableKey": "sb_publishable_49plNbeTKqv0lBGA_bUDVA_x2fZ6j-5",
+  "supabaseJwksUrl": "https://zhizjkuiceckntbmbefq.supabase.co/auth/v1/.well-known/jwks.json",
+  "supabaseJwtIssuer": "https://zhizjkuiceckntbmbefq.supabase.co/auth/v1"
+}
