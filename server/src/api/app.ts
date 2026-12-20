@@ -36,15 +36,18 @@ const relevantFrom = (): string | undefined => {
   const v = process.env.PLANS_SINCE;
   return v && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v) ? v : undefined;
 };
-// Relevant = published since the window start, or an early section 77/78 notice (planning preparation, before deposit)
-// updated since then: those have no publication date yet but are the earliest warning of a coming plan.
-const relevantSql = (alias = 'p') => {
+// Published = made public since the window start (newspaper/gazette), or an early section 77/78 notice updated since then.
+const publishedSql = (alias = 'p') => {
   const d = relevantFrom();
   return d ? `(${alias}.last_publication_date >= '${d}'::date or (${alias}.status like '%77/78%' and ${alias}.source_updated_at >= '${d}'::date))` : 'true';
 };
+// Actionable (the default list) = published plans that can still be acted on: in deposit for objections,
+// or an early 77/78 notice (plan in preparation). Approved plans are excluded unless asked for by status.
+const ACTIONABLE = (alias = 'p') => `(${alias}.status like '%הפקדה%' or ${alias}.status like '%77/78%')`;
+const relevantSql = (alias = 'p') => (relevantFrom() ? `(${publishedSql(alias)} and ${ACTIONABLE(alias)})` : 'true');
 
 const planListQuery = z.object({
-  scope: z.enum(['relevant', 'all']).default('relevant'),
+  scope: z.enum(['relevant', 'published', 'all']).default('relevant'),
   district: z.string().max(40).optional(),
   municipality: z.string().max(80).optional(),
   status: z.string().max(60).optional(),
@@ -60,7 +63,9 @@ function planFilters(q: z.infer<typeof planListQuery>) {
   const where: string[] = ['true'];
   const args: unknown[] = [];
   const add = (sql: string, v: unknown) => { args.push(v); where.push(sql.replaceAll('$?', `$${args.length}`)); };
-  if (q.scope !== 'all') where.push(relevantSql('p'));
+  // An explicit status filter (e.g. אישור) searches all published plans, not only the actionable ones.
+  if (q.scope === 'published' || (q.scope === 'relevant' && q.status)) where.push(publishedSql('p'));
+  else if (q.scope === 'relevant') where.push(relevantSql('p'));
   if (q.district) add('p.district = $?', q.district);
   if (q.municipality) add('p.municipality = $?', q.municipality);
   if (q.status) add('p.status = $?', q.status);
@@ -119,7 +124,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     r.get('/api/facets', (req) => asUser(req, async (c) => {
       const d = await c.query(`select district as v, count(*)::int n from plans p where district is not null and ${relevantSql('p')} group by 1 order by 1`);
       const m = await c.query(`select municipality as v, count(*)::int n from plans p where municipality is not null and ${relevantSql('p')} group by 1 order by 1 limit 500`);
-      const s = await c.query(`select status as v, count(*)::int n from plans p where status is not null and ${relevantSql('p')} group by 1 order by 2 desc`);
+      const s = await c.query(`select status as v, count(*)::int n from plans p where status is not null and ${publishedSql('p')} group by 1 order by 2 desc`);
       return { districts: d.rows, municipalities: m.rows, statuses: s.rows };
     }));
 
