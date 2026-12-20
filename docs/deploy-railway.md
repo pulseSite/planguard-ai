@@ -23,3 +23,9 @@ Service → Settings → Networking → **Generate Domain**. בדיקה: `https:
 
 ## 4. תזמון יומי
 ב-Supabase SQL Editor: שני ה-`vault.create_secret` מ-`db/ops/supabase_cron.sql` (כתובת `https://<domain>/api/internal/scan` והערך של `SCHEDULER_TOKEN` מ-Railway), ואז `cron.schedule` מאותו קובץ. צריך להפעיל קודם את ההרחבות `pg_cron` ו-`pg_net` (Database → Extensions).
+
+## Standalone page (no Wix needed)
+The server also serves the app itself at `/` (with `noindex` and a `robots.txt` that disallows crawling).
+Set `PUBLIC_SUPABASE_KEY` (the publishable key, public) in Railway; the Supabase URL is taken from
+`SUPABASE_JWT_ISSUER` or `PUBLIC_SUPABASE_URL`. A custom domain is added under Settings → Networking → Custom Domain
+(a CNAME at your DNS provider). Wix stays optional: the `<planguard-app>` element still works there.

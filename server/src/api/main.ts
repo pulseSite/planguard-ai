@@ -18,12 +18,30 @@ app.get('/element/planguard-app.js', async (_req, reply) => {
   }
 });
 
+// Standalone page: the app itself at "/", so the service URL (or a custom domain) works without Wix.
+// Only public values go into the page: the Supabase URL and its publishable key.
+const supabaseUrl = process.env.PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_JWT_ISSUER?.replace(/\/auth\/v1\/?$/, '');
+const supabaseKey = process.env.PUBLIC_SUPABASE_KEY;
+const esc = (v: string) => v.replace(/[&"<>]/g, (ch) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[ch]!);
+app.get('/', async (_req, reply) => {
+  if (!supabaseUrl || !supabaseKey) return reply.code(503).type('text/plain; charset=utf-8').send('PUBLIC_SUPABASE_KEY is not set');
+  const html = `<!doctype html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><title>PlanGuard AI</title>
+<style>html,body{margin:0;height:100%;background:#0b1220}planguard-app{display:block;height:100dvh}</style>
+<script type="module" src="/element/planguard-app.js"></script></head>
+<body><planguard-app api-base="" supabase-url="${esc(supabaseUrl)}" supabase-anon-key="${esc(supabaseKey)}" theme="dark"></planguard-app></body></html>`;
+  return reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-cache').send(html);
+});
+app.get('/robots.txt', async (_req, reply) => reply.type('text/plain').send('User-agent: *\nDisallow: /\n'));
+
 await app.listen({ port: config.port(), host: '0.0.0.0' });
 
 // First start on an empty database: load all plans once, in the background.
 // A database error here must not take the API down: log it and keep serving /api/health.
 try {
-  const empty = await withService(async (c) => (await c.query<{ n: number }>("select count(*)::int n from plans where source_id = 'xplan'")).rows[0]!.n === 0);
+  // "Empty" = no national backfill has ever finished, so a restart mid-backfill starts it again (upserts are idempotent).
+  const empty = await withService(async (c) => (await c.query<{ n: number }>("select count(*)::int n from scan_runs where source_id = 'xplan' and trigger = 'backfill' and status = 'succeeded'")).rows[0]!.n === 0);
   if (empty && process.env.AUTO_BACKFILL !== '0') {
     app.log.info('empty database — starting national backfill');
     runScan({ trigger: 'backfill', since: '2000-01-01', log: (m) => app.log.info(m) }).catch((e) => app.log.error(e));
