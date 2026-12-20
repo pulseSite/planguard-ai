@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { buildApp } from './app.ts';
+import { buildApp, relayEnabled } from './app.ts';
 import { config } from '../lib/config.ts';
 import { withService } from '../lib/db.ts';
 import { runScan } from '../worker/scan.ts';
@@ -86,8 +86,8 @@ try {
       await syncPlanFeatures({ since: '2999-01-01', relevantFrom: plansSince, log: (m) => app.log.info(m) });
       await analyzePendingPlans({ relevantFrom: plansSince, limit: 60, log: (m) => app.log.info(m) });
       // First read of local committees' notices (once; afterwards the daily run keeps it current).
-      const never = await withService(async (c) => (await c.query<{ n: number }>("select count(*)::int n from local_committees where active and last_checked_at is null")).rows[0]!.n);
-      if (never > 0) {
+      const never = await withService(async (c) => (await c.query<{ n: number }>("select count(*)::int n from local_committees where active and (last_checked_at is null or (last_status = 'error' and last_checked_at < now() - interval '5 minutes'))")).rows[0]!.n);
+      if (never > 0 && !relayEnabled()) {
         const f = new Date(); f.setUTCDate(f.getUTCDate() - 30);
         await syncLocalNotices({ from: f.toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10), log: (m) => app.log.info(m) });
       }

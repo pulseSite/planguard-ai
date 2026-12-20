@@ -5,6 +5,7 @@ import { resetTestDb, sql, fixtureFeature, fakeFetch } from './helpers.ts';
 resetTestDb('planguard_test_api');
 process.env.SUPABASE_JWT_SECRET = 'test-secret-test-secret-test-secret-123';
 process.env.SCHEDULER_TOKEN = 'x'.repeat(40);
+process.env.RELAY_TOKEN = 'r'.repeat(40);
 process.env.LOG_LEVEL = 'silent';
 const { buildApp } = await import('../src/api/app.ts');
 const { runScan } = await import('../src/worker/scan.ts');
@@ -147,3 +148,34 @@ describe('plan documents and AI analysis', () => {
   });
 });
 
+
+describe('relay in Israel for local committees', () => {
+  const relay = { authorization: `Bearer ${'r'.repeat(40)}` };
+  const page = `<h2>פרסומי בקשה</h2><table><tbody><tr><td>20231354</td><td>08/12/2026</td><td>פרסומי הקלה ושימוש חורג</td><td>פרסומים</td>
+<td><a href="https://archive.gis-net.co.il/Aloneem/Pirsumim/779/527e73f5.pdf">x</a></td></tr></tbody></table>`;
+  it('refuses without the relay token', async () => {
+    expect((await app.inject({ method: 'GET', url: '/api/internal/relay/local-jobs' })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: '/api/internal/relay/local-jobs', headers: { authorization: `Bearer ${'x'.repeat(40)}` } })).statusCode).toBe(401);
+  });
+  it('lists committee pages only on the committees service, and stores a relayed page', async () => {
+    const j = (await app.inject({ method: 'GET', url: '/api/internal/relay/local-jobs', headers: relay })).json();
+    expect(j.jobs.length).toBeGreaterThan(0);
+    expect(j.jobs.every((x: any) => x.url.startsWith('https://handasi.complot.co.il/'))).toBe(true);
+    const site = j.jobs.find((x: any) => x.committee_id).site_id;
+    const r = (await app.inject({ method: 'POST', url: '/api/internal/relay/local-result', headers: relay, payload: { site_id: site, status: 200, html: page } })).json();
+    expect(r).toMatchObject({ stored: 1, stop: false });
+    const again = (await app.inject({ method: 'POST', url: '/api/internal/relay/local-result', headers: relay, payload: { site_id: site, status: 200, html: page } })).json();
+    expect(again.stored).toBe(0);
+  });
+  it('tells the relay to stop on a block', async () => {
+    const r = (await app.inject({ method: 'POST', url: '/api/internal/relay/local-result', headers: relay, payload: { site_id: 3, status: 429, html: null } })).json();
+    expect(r.stop).toBe(true);
+    const c = (await app.inject({ method: 'POST', url: '/api/internal/relay/local-result', headers: relay, payload: { site_id: 3, status: 200, html: '<html>Just a moment...</html>' } })).json();
+    expect(c.stop).toBe(true);
+  });
+  it('serves the install files publicly', async () => {
+    const r = await app.inject({ method: 'GET', url: '/relay/setup.sh' });
+    expect(r.statusCode).toBe(200);
+    expect(r.body).toContain('planguard-relay.timer');
+  });
+});

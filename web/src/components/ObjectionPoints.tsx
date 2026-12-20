@@ -56,6 +56,7 @@ export function ObjectionPoints(props: { api: ApiClient; planNumber: string }) {
                       <summary>על מה זה מבוסס ({pt.evidence_refs.length})</summary>
                       <ul>{pt.evidence_refs.map((r: string) => {
                         const e = ev.get(r);
+                        if (e && r.startsWith('PREC:')) return <li key={r} className="evidence">{e.label} · {e.value?.['ערכאה']}{e.value?.['תאריך החלטה'] ? ` · ${e.value['תאריך החלטה']}` : ''} · {e.value?.['תוצאה']} · <strong>{e.value?.['אימות']}</strong> · <a href={e.source} target="_blank" rel="noopener noreferrer">מקור ההחלטה</a></li>;
                         return <li key={r} className="evidence">{e ? <>{e.label}: {typeof e.value === 'object' ? Object.entries(e.value).filter(([, v]) => v != null).map(([k, v]) => `${k} ${v}`).join(' · ') : String(e.value).slice(0, 300)} · מקור: {e.source}</> : <>{r} (הנתון השתנה מאז הניתוח)</>}</li>;
                       })}</ul>
                     </details>
