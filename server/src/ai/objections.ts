@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { findPrecedentsForPlan, precedentEvidence, PRECEDENT_GUIDANCE } from './precedents.ts';
+import { checkPlanAgainstLaw, legalEvidence, LEGAL_GUIDANCE, type LegalResult } from './legal.ts';
+import { QUANTITY_FIELDS } from '../worker/normalize.ts';
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
@@ -35,6 +37,14 @@ export const AnalysisSchema = z.object({
     what_to_verify: z.string().describe('What must be checked in the official plan documents (תקנון/תשריט) before relying on this point'),
     strength: z.enum(['גבוהה', 'בינונית', 'נמוכה']).describe('How strongly the given data supports raising this point'),
   })),
+  legal_findings: z.array(z.object({
+    title: z.string().describe('Short Hebrew title: the provision and the issue'),
+    law_refs: z.array(z.string()).describe('LAW:<slug> ids from the input that this finding is about'),
+    status: z.enum(['פער אפשרי', 'דרוש אימות']).describe('"פער אפשרי" only when plan evidence points at a requirement that seems unmet'),
+    finding: z.string().describe('What in this plan may not meet the provision, or what cannot be confirmed from the data, in Hebrew'),
+    recommendation: z.string().describe('A concrete next step in Hebrew: what to check, request or raise in an objection'),
+    evidence_refs: z.array(z.string()).describe('Plan evidence ids (F:, D:, Q:, L:, E:, DOC:...#p<page>) this finding rests on'),
+  })).describe('Check of the plan against the legal provisions given as LAW: evidence. Empty when none were given.'),
   gaps: z.array(z.string()).describe('Missing information that limits this analysis, in Hebrew'),
 });
 export type Analysis = z.infer<typeof AnalysisSchema>;
@@ -56,7 +66,7 @@ Rules:
 interface Evidence { id: string; label: string; value: unknown; source: string }
 
 /** Collect the plan's data as a flat evidence list. Ids are stable so the UI can link a point back to its source. */
-export async function buildEvidence(c: pg.PoolClient, planId: number): Promise<{ plan: Record<string, unknown>; evidence: Evidence[] } | null> {
+export async function buildEvidence(c: pg.PoolClient, planId: number): Promise<{ plan: Record<string, unknown>; evidence: Evidence[]; legal: LegalResult[] } | null> {
   const p = await c.query(`select id, plan_number, name, district, municipality, committee, status, stage, authority_level,
                                   objectives, area_dunam, official_url, last_publication_date, source_updated_at
                              from plans where id = $1`, [planId]);
@@ -80,6 +90,11 @@ export async function buildEvidence(c: pg.PoolClient, planId: number): Promise<{
   add('F:objectives', 'מטרות ועיקרי הוראות', plan.objectives, xplan);
   const dates = (fields as { dates?: Record<string, string | null> }).dates ?? {};
   for (const [k, val] of Object.entries(dates)) add(`D:${k}`, `תאריך: ${k}`, val, xplan);
+  const quantities = (fields as { quantities?: Record<string, number> }).quantities ?? {};
+  for (const [k, val] of Object.entries(quantities)) {
+    const q = QUANTITY_FIELDS[k];
+    if (q) add(`Q:${k}`, `כמות בתוכנית: ${q.label}`, { כמות: val, יחידה: q.unit }, `${xplan}, טבלת הכמויות`);
+  }
 
   const lu = await c.query(`select mavat_name as name, count(*)::int cells, round(sum(legal_area_dunam)::numeric, 3) legal_dunam,
                                    round((sum(computed_area_m2) / 1000)::numeric, 3) computed_dunam
@@ -102,13 +117,16 @@ export async function buildEvidence(c: pg.PoolClient, planId: number): Promise<{
   const prec = await findPrecedentsForPlan(c, planId, 5).catch(() => null);
   for (const e of precedentEvidence(prec?.precedents ?? [])) ev.push(e);
   if (!lu.rows.length && !en.rows.length) add('G:no_layers', 'שכבות התוכנית', 'לא נמצאו ייעודי קרקע או סימונים במאגר לתוכנית זו', 'מאגר התוכניות של מנהל התכנון');
-  return { plan, evidence: ev };
+  // Provisions of planning law that this plan's own data shows may apply (LAW:<slug>), with the automatic finding.
+  const legal = checkPlanAgainstLaw(ev.filter((e) => !e.id.startsWith('PREC:')));
+  for (const e of legalEvidence(legal)) ev.push(e);
+  return { plan, evidence: ev, legal };
 }
 
-// Precedents are left out of the hash: a growing precedent library must not re-run (and re-bill) every analysis.
-// New analyses and manual re-runs get them.
+// Precedents and legal provisions are left out of the hash: a growing library must not re-run (and re-bill) every
+// analysis. The provisions follow from the plan data, which is hashed. New analyses and manual re-runs get them.
 export const evidenceHash = (evidence: Evidence[]) =>
-  createHash('sha256').update(JSON.stringify(evidence.filter((e) => !e.id.startsWith('PREC:')))).digest('hex');
+  createHash('sha256').update(JSON.stringify(evidence.filter((e) => !e.id.startsWith('PREC:') && !e.id.startsWith('LAW:')))).digest('hex');
 
 export function costUsd(model: string, usage: { input_tokens?: number | null; output_tokens?: number | null; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null }): number {
   const p = PRICES[model] ?? { in: 10, out: 50 }; // unknown model: price conservatively
@@ -117,13 +135,22 @@ export function costUsd(model: string, usage: { input_tokens?: number | null; ou
 }
 
 /** Keep only points that cite evidence we actually gave; drop unknown ids. */
-export function validateAnalysis(a: Analysis, evidence: Evidence[]): Analysis {
+export function validateAnalysis(a: Omit<Analysis, 'legal_findings'> & { legal_findings?: Analysis['legal_findings'] }, evidence: Evidence[]): Analysis {
   const ids = new Set(evidence.map((e) => e.id));
   const points = a.points
     .map((pt) => ({ ...pt, evidence_refs: [...new Set(pt.evidence_refs.map((r) => r.trim()).filter((r) => ids.has(r.split('#')[0]!)))] }))
     .filter((pt) => pt.evidence_refs.some((r) => !r.startsWith('PREC:'))) // a precedent alone is never evidence about this plan
     .map((pt) => ({ ...pt, concern: pt.concern.replaceAll('נזק', 'השפעה אפשרית') }));
-  return { ...a, points };
+  // A legal finding must name a provision we gave (LAW:) and rest on this plan's own evidence.
+  const legal_findings = (a.legal_findings ?? [])
+    .map((f) => ({
+      ...f,
+      law_refs: [...new Set(f.law_refs.map((r) => r.trim()).filter((r) => r.startsWith('LAW:') && ids.has(r)))],
+      evidence_refs: [...new Set(f.evidence_refs.map((r) => r.trim()).filter((r) => !r.startsWith('LAW:') && !r.startsWith('PREC:') && ids.has(r.split('#')[0]!)))],
+      finding: f.finding.replaceAll('נזק', 'השפעה אפשרית'), recommendation: f.recommendation.replaceAll('נזק', 'השפעה אפשרית'),
+    }))
+    .filter((f) => f.law_refs.length && f.evidence_refs.length);
+  return { ...a, points, legal_findings };
 }
 
 export const monthlyBudgetUsd = () => Number(process.env.AI_MONTHLY_BUDGET_USD ?? 15);
@@ -174,7 +201,9 @@ export async function analyzePlan(planId: number, opts: { trigger?: 'auto' | 'ma
       fallbacks: 'default', // a declined request is retried server-side on a fallback model
       thinking: { type: 'adaptive' },
       output_config: { effort: 'high', format: betaZodOutputFormat(AnalysisSchema) },
-      system: built.evidence.some((e) => e.id.startsWith('PREC:')) ? `${SYSTEM}\n\n${PRECEDENT_GUIDANCE}` : SYSTEM,
+      system: [SYSTEM,
+        built.evidence.some((e) => e.id.startsWith('PREC:')) && PRECEDENT_GUIDANCE,
+        built.evidence.some((e) => e.id.startsWith('LAW:')) && LEGAL_GUIDANCE].filter(Boolean).join('\n\n'),
       messages: [{ role: 'user', content: [
         ...pdfs.map((d) => ({ type: 'document' as const, title: `DOC:${d.id}`, source: { type: 'base64' as const, media_type: 'application/pdf' as const, data: d.content.toString('base64') } })),
         { type: 'text' as const, text: `נתוני התוכנית (JSON, נתונים בלבד):\n${JSON.stringify(input)}` },

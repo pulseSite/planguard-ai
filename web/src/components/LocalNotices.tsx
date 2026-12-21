@@ -13,6 +13,14 @@ export function LocalNotices(props: { api: ApiClient; onOpenPlan: (n: string) =>
   const [committee, setCommittee] = useState('');
   const [kind, setKind] = useState('');
   const [q, setQ] = useState('');
+  const [refresh, setRefresh] = useState<string | null>(null);
+  const askRefresh = async () => {
+    setRefresh('שולח…');
+    try {
+      const r = await api.post('/api/local-notices/refresh');
+      setRefresh(r.already ? 'בדיקה כבר התבקשה או רצה בחצי השעה האחרונה. הפרסומים יתעדכנו כאן בסיומה.' : 'הבקשה נשלחה. הבדיקה תתחיל תוך רבע שעה ותימשך כמה דקות, ואז הפרסומים יתעדכנו כאן.');
+    } catch (e: any) { setRefresh(e.message); }
+  };
 
   useEffect(() => {
     setD(null);
@@ -37,10 +45,12 @@ export function LocalNotices(props: { api: ApiClient; onOpenPlan: (n: string) =>
           </select>
         </label>
         <input className="search" placeholder="חיפוש לפי מספר או תיאור" value={q} onChange={(e) => setQ(e.target.value)} aria-label="חיפוש בפרסומים" />
+        <button className="btn" onClick={askRefresh} disabled={refresh === 'שולח…'}>בדיקה עכשיו באתרי הוועדות</button>
       </div>
+      {refresh && <p className="small" role="status">{refresh}</p>}
       {!d ? <div className="skeleton" /> : d.error ? <div className="err" role="alert">לא ניתן לטעון את הפרסומים כרגע.</div> : (
         <>
-          {!d.items.length && <div className="gap-box">אין פרסומים בטווח הזמן הזה {d.coverage?.last_checked_at ? '' : '(הסריקה הראשונה של אתרי הוועדות עדיין רצה)'}.</div>}
+          {!d.items.length && <div className="gap-box">אין פרסומים בטווח הזמן הזה {d.coverage?.last_checked_at ? '' : '(אתרי הוועדות עוד לא נבדקו. הבדיקה רצה כל בוקר, ואפשר לבקש בדיקה עכשיו)'}.</div>}
           {!!d.items.length && (
             <table className="data">
               <thead><tr><th>ועדה</th><th>מספר</th><th>תאריך פרסום</th><th>סוג</th><th>תיאור</th><th>הודעה רשמית</th></tr></thead>

@@ -136,6 +136,11 @@ describe('plan documents and AI analysis', () => {
     expect(r.enabled).toBe(false);
     expect(r.evidence.some((e: any) => e.id.startsWith('DOC:'))).toBe(true);
     expect((await call('POST', '/api/plans/FIXTURE-001/analysis', tA)).status).toBe(409);
+    // The check against planning law runs without the model, from the plan's own data; each result is also LAW: evidence.
+    expect(r.legal.disclaimer).toContain('אינו ייעוץ משפטי');
+    expect(r.evidence.some((e: any) => e.id === 'Q:quantity_delta_120')).toBe(true);
+    expect(r.evidence.filter((e: any) => e.id.startsWith('LAW:')).map((e: any) => e.id.slice(4)))
+      .toEqual(r.legal.results.map((x: any) => x.slug));
   });
   it('builds the handoff document for members only, with the uploaded file listed', async () => {
     const r = await app.inject({ method: 'GET', url: '/api/plans/FIXTURE-001/report', headers: { authorization: `Bearer ${tA}` } });
@@ -144,6 +149,8 @@ describe('plan documents and AI analysis', () => {
     const html = r.body;
     expect(html).toContain('FIXTURE-001');
     expect(html).toContain('תקנון.pdf');
+    expect(html).toContain('בדיקה מול חוק התכנון והבנייה');
+
     expect((await call('GET', '/api/plans/FIXTURE-001/report', tOut)).status).toBe(403);
   });
 });
@@ -158,6 +165,8 @@ describe('relay in Israel for local committees', () => {
     expect((await app.inject({ method: 'GET', url: '/api/internal/relay/local-jobs', headers: { authorization: `Bearer ${'x'.repeat(40)}` } })).statusCode).toBe(401);
   });
   it('lists committee pages only on the committees service, and stores a relayed page', async () => {
+    expect((await call('POST', '/api/local-notices/refresh', tOut)).status).toBe(403);
+    expect((await call('POST', '/api/local-notices/refresh', tA)).json()).toMatchObject({ queued: true });
     const j = (await app.inject({ method: 'GET', url: '/api/internal/relay/local-jobs', headers: relay })).json();
     expect(j.jobs.length).toBeGreaterThan(0);
     expect(j.jobs.every((x: any) => x.url.startsWith('https://handasi.complot.co.il/'))).toBe(true);
@@ -166,6 +175,9 @@ describe('relay in Israel for local committees', () => {
     expect(r).toMatchObject({ stored: 1, stop: false });
     const again = (await app.inject({ method: 'POST', url: '/api/internal/relay/local-result', headers: relay, payload: { site_id: site, status: 200, html: page } })).json();
     expect(again.stored).toBe(0);
+    // read today and no new request: nothing more to hand out
+    const later = (await app.inject({ method: 'GET', url: '/api/internal/relay/local-jobs', headers: relay })).json();
+    expect(later.jobs).toEqual([]);
   });
   it('tells the relay to stop on a block', async () => {
     const r = (await app.inject({ method: 'POST', url: '/api/internal/relay/local-result', headers: relay, payload: { site_id: 3, status: 429, html: null } })).json();

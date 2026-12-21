@@ -1,3 +1,4 @@
+import { israelDate } from '../lib/time.ts';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { buildApp, relayEnabled } from './app.ts';
@@ -44,10 +45,13 @@ await app.listen({ port: config.port(), host: '0.0.0.0' });
 // Built-in daily schedule: every 10 minutes check whether it is the scan hour (Asia/Jerusalem). The daily run key
 // makes repeats within the hour no-ops, and an external scheduler calling /api/internal/scan is still supported.
 if (process.env.INTERNAL_SCHEDULER !== '0') {
+  let lastStartedDay = '';
   setInterval(() => {
     try {
+      const day = israelDate();
+      if (day === lastStartedDay) return; // once a day: later ticks would only log "nothing to do"
       const r = app.startDailyRun();
-      if (r.started) app.log.info('daily run started by the built-in scheduler');
+      if (r.started) { lastStartedDay = day; app.log.info('daily run started by the built-in scheduler'); }
     } catch (e) { app.log.error(e); }
   }, 10 * 60 * 1000).unref();
 }

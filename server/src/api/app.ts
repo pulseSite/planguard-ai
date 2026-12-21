@@ -14,6 +14,7 @@ import { renderCaseReport } from './report.ts';
 import { renderPlanReport } from './planReport.ts';
 import { syncLocalNotices, planLocalJobs, ingestRelayedHtml, LOCAL_DELAY_MS, MAX_SITE_ID } from '../worker/localNotices.ts';
 import { SourceUnavailableError } from '../sources/xplan.ts';
+import { LAW_DISCLAIMER_HE } from '../ai/legal.ts';
 import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, evidenceHash, monthlyBudgetUsd, AI_MODEL } from '../ai/objections.ts';
 
 const DEFAULT_BANDS = [50, 100, 200, 500];
@@ -232,6 +233,8 @@ export async function buildApp(): Promise<FastifyInstance> {
         budget: { monthly_usd: monthlyBudgetUsd(), spent_usd: Number(spent.rows[0]?.s ?? 0) },
         analysis: latest, stale: latest ? latest.input_hash !== evidenceHash(evidence) : null,
         evidence: evidence.map((e) => ({ id: e.id, label: e.label, value: e.value, source: e.source })),
+        // Check against planning law, from the plan's own data. Works without the model; never legal advice.
+        legal: { disclaimer: LAW_DISCLAIMER_HE, checked_at: new Date().toISOString(), results: built?.legal ?? [] },
       };
     }));
 
@@ -264,7 +267,7 @@ export async function buildApp(): Promise<FastifyInstance> {
         const built = await buildEvidence(c, plan.id);
         await c.query("insert into audit_events (workspace_id, actor, action, object_ref) select workspace_id, auth.uid(), 'plan.report', $1 from memberships where user_id = auth.uid() limit 1", [`plan:${plan.plan_number}`]);
         return { plan, version: version.rows[0], deadlines: deadlines.rows, landuse: landuse.rows, entities: entities.rows, analysis: analysis.rows[0] ?? null,
-                 documents: documents.rows, notices: notices.rows, events: events.rows, evidence: built?.evidence ?? [] };
+                 documents: documents.rows, notices: notices.rows, events: events.rows, evidence: built?.evidence ?? [], legal: built?.legal ?? [] };
       });
       const ids = out.documents.map((x: any) => Number(x.id));
       const names = ids.length ? (await withService((c) => c.query<{ document_id: number; file_name: string }>(
@@ -275,7 +278,7 @@ export async function buildApp(): Promise<FastifyInstance> {
         featuresCheckedAt: out.plan.features_checked_at, analysis: out.analysis,
         evidence: out.evidence.map((e) => ({ id: e.id, label: e.label, source: e.source })),
         documents: out.documents.map((x: any) => ({ ...x, file_name: nameById.get(Number(x.id)) })), notices: out.notices, events: out.events,
-        today: israelDate(new Date()),
+        today: israelDate(new Date()), legal: out.legal,
       });
       return reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-store').send(html);
     });
@@ -337,6 +340,15 @@ export async function buildApp(): Promise<FastifyInstance> {
     });
 
     // Local committees' notices still inside a typical objection window (הקלה/שימוש חורג: 14 days; deposits: 60).
+    // Members can ask for a fresh read of the committees (picked up by the relay within 15 minutes).
+    r.post('/api/local-notices/refresh', async (req, reply) => {
+      await asUser(req, async (c) => { await c.query('select 1'); });
+      if (!relayEnabled()) return reply.code(409).send({ error: 'סריקת הוועדות לא מוגדרת בשרת' });
+      if (Date.now() - Math.max(relayState.requestedAt, relayState.startedAt) < 30 * 60 * 1000) return { queued: true, already: true };
+      relayState.requestedAt = Date.now();
+      return { queued: true };
+    });
+
     r.get<{ Querystring: { committee?: string; kind?: string; q?: string } }>('/api/local-notices', (req) => asUser(req, async (c) => {
       const args: unknown[] = [];
       const where = [`(n.publication_date >= (now() at time zone 'Asia/Jerusalem')::date - case when n.doc_type like '%הפקד%' then 60 else 21 end)`];
@@ -610,8 +622,18 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.decorate('startDailyRun', startDailyRun);
   // Relay in Israel: the committees' service doesn't answer servers abroad, so a small Israeli server fetches the
   // public pages we list here and posts them back. Parsing, checks and storage stay here.
+  // The relay asks every 15 minutes; it gets work once a day (from 06:30 Israel time) or when a member asked
+  // for a fresh read on the committees screen. Otherwise the list is empty and the relay exits.
   app.get('/api/internal/relay/local-jobs', { preHandler: requireRelay }, async () => {
     const to = israelDate();
+    const hm = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+    const readToday = await withService(async (c) => (await c.query<{ n: number }>(
+      `select count(*)::int n from local_committees where active and last_status in ('ok','empty')
+          and (last_checked_at at time zone 'Asia/Jerusalem')::date = $1::date`, [to])).rows[0]!.n);
+    const requested = relayState.requestedAt > relayState.startedAt;
+    // After a stop (block, rate limit or unexpected page) wait for the next day unless a member asks again.
+    if (!requested && (readToday > 0 || hm < '06:30' || relayState.blockedDay === to)) return { from: to, to, delay_ms: LOCAL_DELAY_MS, jobs: [] };
+    relayState.startedAt = Date.now();
     const hasRead = await withService(async (c) => (await c.query<{ n: number }>("select count(*)::int n from local_committees where active and last_status in ('ok','empty')")).rows[0]!.n);
     const f = new Date(`${to}T12:00:00Z`); f.setUTCDate(f.getUTCDate() - (hasRead ? 14 : 30));
     const from = f.toISOString().slice(0, 10);
@@ -625,7 +647,13 @@ export async function buildApp(): Promise<FastifyInstance> {
       req.log.info(`local notices (relay): site ${b.site_id} → ${out.stored} new${out.discovered ? ', new committee' : ''}`);
       return { stored: out.stored, stop: false };
     } catch (e) {
-      if (e instanceof SourceUnavailableError) { req.log.info(`local notices (relay): stopped, ${e.message}`); return { stored: 0, stop: true, reason: e.message }; }
+      if (e instanceof SourceUnavailableError) {
+        // What came back, for diagnosis: status, size and the start of the page as plain text (public page, no personal data).
+        const head = (b.html ?? '').replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+        req.log.info(`local notices (relay): stopped at site ${b.site_id}, ${e.message} · HTTP ${b.status} · ${(b.html ?? '').length} chars · "${head}"`);
+        relayState.blockedDay = israelDate();
+        return { stored: 0, stop: true, reason: e.message };
+      }
       throw e;
     }
   });
@@ -644,6 +672,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 }
 
 export { withService };
+const relayState = { requestedAt: 0, startedAt: 0, blockedDay: '' };
 export const relayEnabled = () => (process.env.RELAY_TOKEN ?? '').length >= 32;
 
 declare module 'fastify' {

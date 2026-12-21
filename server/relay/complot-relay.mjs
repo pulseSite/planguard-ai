@@ -30,6 +30,7 @@ async function run() {
   const jr = await fetch(`${BASE}/api/internal/relay/local-jobs`, { headers: auth, signal: AbortSignal.timeout(30000) });
   if (!jr.ok) { console.error(`PlanGuard refused the job list: HTTP ${jr.status}`); process.exit(3); }
   const { jobs, delay_ms } = await jr.json();
+  if (!jobs?.length) return; // nothing due (PlanGuard hands out work once a day or when asked)
   let n = 0;
   for (const j of jobs) {
     if (typeof j.url !== 'string' || !j.url.startsWith(ALLOWED)) { console.error(`skipped a job outside the committees service: site ${j.site_id}`); continue; }
