@@ -38,7 +38,6 @@ export const EVENT_LABELS: Record<string, string> = {
 };
 export const SIG_LABELS: Record<string, string> = { high: 'דחוף', medium: 'מומלץ לבדיקה', low: 'מידע' };
 export const STATE_LABELS: Record<string, string> = { approved: 'מאושר', proposed: 'מוצע', delta: 'שינוי מוצע', unknown: 'לא ידוע' };
-export const CASE_STATUS: Record<string, string> = { open: 'פתוח', in_review: 'בבדיקה', professional_review: 'בבדיקת בעל מקצוע', closed: 'סגור' };
 
 /** Status category for colouring the map. Colour is never the only cue: the legend and labels name it. */
 export function statusCategory(status?: string | null, stage?: string | null): 'deposit' | 'approved' | 'review' | 'other' {

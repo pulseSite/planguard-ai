@@ -86,12 +86,38 @@ describe('auth & RLS', () => {
     expect((await call('GET', '/api/cases', tA)).json().items).toHaveLength(1);
     expect((await call('GET', '/api/cases', tB)).json().items).toHaveLength(0);
     expect((await call('GET', `/api/cases/${id}`, tB)).status).toBe(404);
-    expect((await call('PATCH', `/api/cases/${id}`, tB, { status: 'closed' })).status).toBe(404);
-    expect((await call('PATCH', `/api/cases/${id}`, tA, { status: 'in_review' })).json().status).toBe('in_review');
+    expect((await call('PATCH', `/api/cases/${id}`, tB, { status: 'handled' })).status).toBe(404);
+    expect(created.json().status).toBe('new');
+    expect((await call('PATCH', `/api/cases/${id}`, tA, { status: 'learning' })).json().status).toBe('learning');
     const exp = await call('POST', `/api/cases/${id}/export`, tA);
     expect(exp.status).toBe(200);
     expect(exp.body).toContain('dir="rtl"');
     expect(exp.body).toContain('FIXTURE-001');
+    expect(exp.body).toContain('סטטוס תיק: בלימוד');
+  });
+  it('case status changes are validated, recorded with their reason and counted', async () => {
+    const id = (await call('GET', '/api/cases', tA)).json().items[0].id;
+    expect((await call('PATCH', `/api/cases/${id}`, tA, { status: 'closed' })).status).toBe(400);
+    expect((await call('PATCH', `/api/cases/${id}`, tA, { status: 'with_professional', status_reason: 'נשלח לעורך הדין' })).status).toBe(200);
+    expect((await call('PATCH', `/api/cases/${id}`, tA, { status: 'with_professional' })).status).toBe(200); // same status: no new row
+    expect((await call('GET', '/api/stats', tA)).json().active_cases).toBe(1);
+    expect((await call('PATCH', `/api/cases/${id}`, tA, { status: 'not_relevant', status_reason: 'רחוק מהנכס' })).json().status).toBe('not_relevant');
+    expect((await call('GET', '/api/stats', tA)).json().active_cases).toBe(0);
+    const d = (await call('GET', `/api/cases/${id}`, tA)).json();
+    expect(d.status_history.map((h: any) => h.to_status)).toEqual(['not_relevant', 'with_professional', 'learning', 'new']);
+    expect(d.status_history[0]).toMatchObject({ from_status: 'with_professional', reason: 'רחוק מהנכס' });
+    expect(d.status_history[3].from_status).toBeNull();
+    // reopening a closed case is allowed
+    expect((await call('PATCH', `/api/cases/${id}`, tA, { status: 'in_progress' })).json().status).toBe('in_progress');
+    // history is append-only for members
+    const pg = (await import('pg')).default;
+    const c = new pg.Client({ connectionString: process.env.DATABASE_URL }); await c.connect();
+    await c.query('begin'); await c.query('set local role authenticated');
+    await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: A })]);
+    const upd = await c.query("update case_status_changes set reason = 'x'").catch((e) => e);
+    expect(String(upd.message ?? upd.rowCount)).toMatch(/permission denied|^0$/);
+    await c.query('rollback');
+    await c.end();
   });
   it('impacts endpoint says explicitly when there is no buildings layer', async () => {
     const r = await call('GET', '/api/plans/FIXTURE-001/impacts', tA);

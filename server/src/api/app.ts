@@ -11,6 +11,7 @@ import { runScan } from '../worker/scan.ts';
 import { syncPlanFeatures } from '../worker/features.ts';
 import { israelDate } from '../lib/time.ts';
 import { renderCaseReport } from './report.ts';
+import { ACTIVE_CASE_STATUSES, CASE_STATUSES } from '../lib/caseStatus.ts';
 import { renderPlanReport } from './planReport.ts';
 import { syncLocalNotices, planLocalJobs, ingestRelayedHtml, LOCAL_DELAY_MS, MAX_SITE_ID } from '../worker/localNotices.ts';
 import { SourceUnavailableError } from '../sources/xplan.ts';
@@ -124,9 +125,9 @@ export async function buildApp(): Promise<FastifyInstance> {
           (select count(distinct plan_id) from objection_deadlines where deadline >= (now() at time zone 'Asia/Jerusalem')::date and verification_state = 'verified')::int as open_deadlines_verified,
           (select count(*) from plans p where p.status = 'הפקדה להתנגדויות/השגות' and ${relevantSql('p')})::int as in_deposit,
           (select count(*) from plans p where ${relevantSql('p')})::int as plans_relevant,
-          (select count(*) from cases where status <> 'closed')::int as active_cases,
+          (select count(*) from cases where status = any($1::text[]))::int as active_cases,
           (select count(*) from plans)::int as plans_total,
-          (select max(finished_at) from scan_runs where status in ('succeeded','partial')) as last_scan_at`);
+          (select max(finished_at) from scan_runs where status in ('succeeded','partial')) as last_scan_at`, [ACTIVE_CASE_STATUSES]);
       return s.rows[0];
     }));
 
@@ -506,6 +507,7 @@ export async function buildApp(): Promise<FastifyInstance> {
         [ws, p.rows[0].id, b.title ?? `תיק: ${p.rows[0].name ?? b.plan_number}`]);
       const defaults = ['אימות מועד ההתנגדות מול הפרסום הרשמי (רשומות / עיתונות)', 'הורדת תקנון ותשריט ממבא"ת ובדיקת מצב מאושר מול מוצע', 'בחינת השפעות אפשריות על מבנים סמוכים', 'העברה לבדיקת בעל מקצוע מוסמך'];
       for (const t of defaults) await c.query('insert into case_tasks (case_id, workspace_id, title) values ($1, $2, $3)', [k.rows[0].id, ws, t]);
+      await c.query('insert into case_status_changes (case_id, workspace_id, from_status, to_status, reason, changed_by) values ($1, $2, null, $3, $4, auth.uid())', [k.rows[0].id, ws, k.rows[0].status, 'התיק נפתח']);
       await c.query('insert into audit_events (workspace_id, actor, action, object_ref) values ($1, auth.uid(), $2, $3)', [ws, 'case.create', `case:${k.rows[0].id}`]);
       return k.rows[0];
     }));
@@ -514,26 +516,37 @@ export async function buildApp(): Promise<FastifyInstance> {
       if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new HttpError(404, 'תיק לא נמצא');
       const k = await c.query('select k.*, p.plan_number, p.name as plan_name, p.official_url from cases k join plans p on p.id = k.plan_id where k.id = $1', [req.params.id]);
       if (!k.rows[0]) throw new HttpError(404, 'תיק לא נמצא');
-      const [tasks, notes, contacts] = await Promise.all([
+      const [tasks, notes, contacts, history] = await Promise.all([
         c.query('select * from case_tasks where case_id = $1 order by created_at', [req.params.id]),
         c.query('select * from case_notes where case_id = $1 order by created_at desc', [req.params.id]),
         c.query('select * from case_contacts where case_id = $1 order by created_at', [req.params.id]),
+        c.query('select id, from_status, to_status, reason, changed_at from case_status_changes where case_id = $1 order by changed_at desc, id', [req.params.id]),
       ]);
-      return { case: k.rows[0], tasks: tasks.rows, notes: notes.rows, contacts: contacts.rows };
+      return { case: k.rows[0], tasks: tasks.rows, notes: notes.rows, contacts: contacts.rows, status_history: history.rows };
     }));
 
     r.patch<{ Params: { id: string } }>('/api/cases/:id', (req) => asUser(req, async (c) => {
+      if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new HttpError(404, 'תיק לא נמצא');
       const b = z.object({
         title: z.string().min(1).max(200).optional(),
-        status: z.enum(['open', 'in_review', 'professional_review', 'closed']).optional(),
+        status: z.enum(CASE_STATUSES).optional(),
+        status_reason: z.string().trim().max(500).optional(),
         professional_review_due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
       }).parse(req.body);
+      const before = await c.query<{ status: string; workspace_id: string }>('select status, workspace_id from cases where id = $1 for update', [req.params.id]);
+      if (!before.rows[0]) throw new HttpError(404, 'תיק לא נמצא');
+      const statusChanged = b.status !== undefined && b.status !== before.rows[0].status;
       const k = await c.query(`update cases set title = coalesce($2, title), status = coalesce($3, status),
+          status_changed_at = case when $6::boolean then now() else status_changed_at end,
           professional_review_due = case when $4::boolean then $5::date else professional_review_due end, updated_at = now()
         where id = $1 returning *`,
-        [req.params.id, b.title ?? null, b.status ?? null, b.professional_review_due !== undefined, b.professional_review_due ?? null]);
-      if (!k.rows[0]) throw new HttpError(404, 'תיק לא נמצא');
-      await c.query('insert into audit_events (workspace_id, actor, action, object_ref) values ($1, auth.uid(), $2, $3)', [k.rows[0].workspace_id, 'case.update', `case:${req.params.id}`]);
+        [req.params.id, b.title ?? null, b.status ?? null, b.professional_review_due !== undefined, b.professional_review_due ?? null, statusChanged]);
+      if (statusChanged) {
+        await c.query('insert into case_status_changes (case_id, workspace_id, from_status, to_status, reason, changed_by) values ($1, $2, $3, $4, $5, auth.uid())',
+          [req.params.id, before.rows[0].workspace_id, before.rows[0].status, b.status, b.status_reason || null]);
+      }
+      await c.query('insert into audit_events (workspace_id, actor, action, object_ref) values ($1, auth.uid(), $2, $3)',
+        [k.rows[0].workspace_id, statusChanged ? 'case.status' : 'case.update', `case:${req.params.id}`]);
       return k.rows[0];
     }));
 
@@ -563,15 +576,16 @@ export async function buildApp(): Promise<FastifyInstance> {
         const k = await c.query('select k.*, p.plan_number from cases k join plans p on p.id = k.plan_id where k.id = $1', [req.params.id]);
         if (!k.rows[0]) throw new HttpError(404, 'תיק לא נמצא');
         const plan = await c.query(`select p.*, s.name as source_name, s.license, s.attribution from plans p join sources s on s.id = p.source_id where p.id = $1`, [k.rows[0].plan_id]);
-        const [facts, deadlines, events, tasks, notes] = await Promise.all([
+        const [facts, deadlines, events, tasks, notes, statusHistory] = await Promise.all([
           c.query('select * from extracted_facts where plan_id = $1 order by state, field', [k.rows[0].plan_id]),
           c.query('select * from objection_deadlines where plan_id = $1', [k.rows[0].plan_id]),
           c.query('select * from events where plan_id = $1 order by detected_at', [k.rows[0].plan_id]),
           c.query('select * from case_tasks where case_id = $1 order by created_at', [req.params.id]),
           c.query("select kind, body, created_at from case_notes where case_id = $1 order by created_at", [req.params.id]),
+          c.query('select from_status, to_status, reason, changed_at from case_status_changes where case_id = $1 order by changed_at, id', [req.params.id]),
         ]);
         await c.query('insert into audit_events (workspace_id, actor, action, object_ref) values ($1, auth.uid(), $2, $3)', [k.rows[0].workspace_id, 'case.export', `case:${req.params.id}`]);
-        return renderCaseReport({ kase: k.rows[0], plan: plan.rows[0], facts: facts.rows, deadlines: deadlines.rows, events: events.rows, tasks: tasks.rows, notes: notes.rows });
+        return renderCaseReport({ kase: k.rows[0], plan: plan.rows[0], facts: facts.rows, deadlines: deadlines.rows, events: events.rows, tasks: tasks.rows, notes: notes.rows, statusHistory: statusHistory.rows });
       });
       return reply.type('text/html; charset=utf-8').header('Content-Disposition', `attachment; filename="planguard-case-${req.params.id.slice(0, 8)}.html"`).send(html);
     });
