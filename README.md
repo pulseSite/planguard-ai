@@ -45,14 +45,23 @@ PLANGUARD_DEV_TOKEN=<token> npm run e2e -w web   # Playwright + axe ב-1440/768/
 | מקור | מצב | הערות |
 |---|---|---|
 | XPLAN (מינהל התכנון) | **מחובר** | כל הארץ, תוכניות מקוונות מ-2011, רישיון CC-BY. סטטוס מדויק לתוכניות מחוזיות/ארציות. |
-| מבא"ת | קישור בלבד | לכל תוכנית קישור רשמי. קליטת מסמכים: שלב ב׳, רק דרך גישה פומבית מותרת. |
+| שכבות ציבוריות של מנהל התכנון (שימור, ות"ל, ותמ"ל, תמ"א 35, רכבת, דרכים, עצים) | **מחובר, לפי בקשה** | "מה עוד חל במקום" בכרטיס התוכנית: ספירה ושמות בתחום התוכנית או בטווח 100 מ׳. שמור 14 יום. זו תמונת המפה, לא קביעה של השפעה. |
+| מתחמי התחדשות עירונית מוכרזים (data.gov.il, משרד הבינוי והשיכון) | **מחובר, שבועי** | כ-1,000 מתחמים. מקושרים לתוכנית לפי מספר תוכנית. |
+| מבא"ת | קישור בלבד | לכל תוכנית קישור רשמי. האתר מוגן ב-reCAPTCHA, ולכן גם רשימת ההתנגדויות שהוגשו לא נקראת אוטומטית: המערכת מסמנת את שלב ההתנגדויות לפי XPLAN, מקשרת לעמוד התוכנית, ומאפשרת לרשום בתיק התנגדויות ידועות (בלי פרטים אישיים). |
 | GovMap / מפ"י (מבנים, כתובות, חלקות) | לא מחובר | נדרש אישור רישוי. המערכת מציגה במפורש "שכבת מבנים לא מחוברת". |
 | רשומות / פרסומי הפקדה | לא מחובר | עד אז כל מועד התנגדות מסומן "דרוש אימות". |
 | מפת רקע | OpenFreeMap (נתוני OSM, ODbL) | ללא מפתח. ניתן להחליף דרך מאפייני האלמנט. |
 
 ## API
-`GET /api/plans` · `GET /api/plans.geojson?bbox=&zoom=` · `GET /api/plans/:number` · `GET /api/plans/:number/impacts` · `GET /api/plans/:number/bands.geojson` · `GET /api/plans/:number/documents` · `GET /api/events` · `GET /api/alerts` · `POST /api/alerts/:id/ack` · `GET|POST /api/watchlists` · `GET|POST /api/cases` · `GET|PATCH /api/cases/:id` · `POST /api/cases/:id/tasks|notes|export` · `GET /api/health/sources` · `GET /api/stats` · `GET /api/facets` · `POST /api/internal/scan` (מתזמן בלבד).
+`GET /api/plans` · `GET /api/plans.geojson?bbox=&zoom=` · `GET /api/plans/:number` · `GET /api/plans/:number/impacts` · `GET /api/plans/:number/bands.geojson` · `GET /api/plans/:number/documents` · `GET /api/events` · `GET /api/alerts` · `POST /api/alerts/:id/ack` · `GET|POST /api/watchlists` · `GET|POST /api/cases` · `GET|PATCH /api/cases/:id` · `POST /api/cases/:id/tasks|notes|export` · `GET /api/plans/:number/context|timeline|objections` · `POST /api/cases/:id/objections` · `DELETE /api/cases/:id/objections/:oid` · `GET /api/cases/:id/objection-package` · `GET /api/renewal?city=&upcoming=1` · `GET /api/digest?since=` · `GET /api/calendar.ics` · `GET /api/health/sources` · `GET /api/stats` · `GET /api/facets` · `POST /api/internal/scan` (מתזמן בלבד).
 כל נתיב מלבד `/api/health` דורש אסימון Supabase של משתמש פעיל בסביבת העבודה. ההרשאות נאכפות גם ב-Postgres (RLS).
+
+## התראה מוקדמת, תקציר ויומן
+- **בדרך להפקדה:** כשתוכנית עוברת לשלב "במילוי תנאים להפקדה" (הוחלט להפקיד, טרם פורסם) נוצר אירוע בחשיבות גבוהה. מועד ההתנגדות מתחיל רק עם פרסום ההפקדה.
+- **שלב ההתנגדויות:** אירוע כשהתוכנית מגיעה ל"רישום התנגדויות" או "הכרעה בהתנגדויות". זה השלב, לא סימן שמישהו התנגד.
+- **תקציר:** מה חדש מאז הביקור האחרון, 7 או 30 ימים. כשאין חדש כתוב זאת במפורש, עם זמן הבדיקה של כל מקור.
+- **יומן:** קובץ ‎.ics‎ עם מועדי התיקים הפתוחים. מועד שלא אומת מסומן "(דרוש אימות)" בכותרת.
+- **חבילת התנגדות:** מסמך להדפסה לפי דף השירות ב-gov.il: מועד, לאן מגישים, רשימת תיוג, התנגדויות ידועות, וטיוטת קובץ פירוט שנשענת רק על ראיות. טיוטה בלבד; המערכת לא מגישה.
 
 ## סריקה יומית
 המתזמן (Supabase Cron, `db/ops/supabase_cron.sql`) שולח בקשה כל שעה; השרת מתחיל ריצה רק ב-06:00–06:59 שעון ישראל (`SCAN_LOCAL_HOUR`), כך ששעון קיץ/חורף לא מזיז אותה. מפתח הריצה (מקור + תאריך ישראלי) מונע ריצה כפולה, וריצה שנכשלה ממשיכה מאותו מפתח. הסריקה רצה בשרת גם כשהאתר סגור.

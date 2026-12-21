@@ -5,10 +5,10 @@ import { LAW_DISCLAIMER_HE, type LegalResult } from '../ai/legal.ts';
 
 type Row = Record<string, any>;
 
-const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
+export const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 const toDate = (d: unknown) => (d instanceof Date ? d : new Date(String(d).length === 10 ? `${d}T12:00:00Z` : String(d)));
-const fmtDate = (d: unknown) => (d ? new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'medium' }).format(toDate(d)) : '—');
-const fmtDateTime = (d: unknown) => (d ? new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'medium', timeStyle: 'short' }).format(toDate(d)) : '—');
+export const fmtDate = (d: unknown) => (d ? new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'medium' }).format(toDate(d)) : '—');
+export const fmtDateTime = (d: unknown) => (d ? new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'medium', timeStyle: 'short' }).format(toDate(d)) : '—');
 const fmtNum = (n: unknown) => (n === null || n === undefined || n === '' ? '—' : new Intl.NumberFormat('he-IL', { maximumFractionDigits: 2 }).format(Number(n)));
 const isoDay = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
 const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -18,9 +18,43 @@ const DATE_LABELS: Record<string, string> = {
   newspaper_publication: 'פרסום בעיתונים', gazette_publication: 'פרסום ברשומות', objection_deadline: 'אחרון להתנגדויות',
   last_deposit: 'אחרון להפקדה', approval_discussion: 'דיון באישור', last_update: 'עדכון אחרון במקור',
 };
-const DOC_TYPES: Record<string, string> = { takanon: 'תקנון (הוראות התוכנית)', tasrit: 'תשריט', nispach: 'נספח', other: 'מסמך' };
-const STRENGTH_ORDER: Record<string, number> = { 'גבוהה': 0, 'בינונית': 1, 'נמוכה': 2 };
+export const DOC_TYPES: Record<string, string> = { takanon: 'תקנון (הוראות התוכנית)', tasrit: 'תשריט', nispach: 'נספח', other: 'מסמך' };
+export const STRENGTH_ORDER: Record<string, number> = { 'גבוהה': 0, 'בינונית': 1, 'נמוכה': 2 };
 const XPLAN = 'מאגר התוכניות של מנהל התכנון';
+
+/** Shared A4 print style for PlanGuard documents (plan handoff, objection package). */
+export const REPORT_CSS = `@page{size:A4;margin:16mm 14mm 18mm}
+*{box-sizing:border-box}
+body{font-family:Heebo,Assistant,"Segoe UI",Arial,sans-serif;color:#101827;background:#eef2f7;margin:0;line-height:1.55;font-size:13.5px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.sheet{max-width:820px;margin:24px auto;background:#fff;padding:32px 36px;border-radius:12px;box-shadow:0 2px 16px rgba(16,24,39,.08)}
+.toolbar{position:sticky;top:0;z-index:2;display:flex;gap:10px;justify-content:center;align-items:center;padding:10px;background:#0b1220;color:#e6edf7;font-size:14px}
+.toolbar button{font:inherit;font-weight:700;background:#34C9C3;color:#0b1220;border:0;border-radius:8px;padding:8px 18px;cursor:pointer;min-height:40px}
+header.top{display:flex;align-items:center;gap:14px;border-bottom:3px solid #34C9C3;padding-bottom:14px;margin-bottom:18px}
+header.top svg{width:56px;height:56px;flex:none}
+.wordmark{font-size:22px;font-weight:800;letter-spacing:.2px}.wordmark span{color:#3B6FE0}
+.tagline{color:#4a5568;font-size:12.5px}
+.doc-kind{margin-inline-start:auto;text-align:left;color:#4a5568;font-size:12px}
+h1{font-size:21px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 8px;color:#0b1220;border-bottom:1.5px solid #d5dbe6;padding-bottom:4px;break-after:avoid}
+h3{font-size:14px;margin:14px 0 6px}
+.sub{color:#4a5568;margin:0 0 6px}
+table{width:100%;border-collapse:collapse;margin:6px 0}th,td{border:1px solid #d5dbe6;padding:5px 8px;text-align:right;vertical-align:top}
+thead th,tbody th{background:#F3F6FB;font-weight:600}tbody th{width:32%}
+tr{break-inside:avoid}
+.box{border-radius:8px;padding:9px 12px;margin:6px 0;border-inline-start:4px solid}
+.warn{background:#fff7e6;border-color:#F2B544}.ok{background:#e9f8f1;border-color:#2BB673}.info{background:#eaf1ff;border-color:#3B6FE0}.gap{background:#f3f4f6;border-color:#9aa5b4;color:#374151}
+.src{color:#5b6576;font-size:11.5px;margin-top:4px;display:block}
+.point{border:1px solid #d5dbe6;border-radius:10px;padding:10px 12px;margin:8px 0;break-inside:avoid}
+.point p{margin:6px 0}
+.point-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.point-head .num{background:#0b1220;color:#fff;border-radius:50%;width:22px;height:22px;display:inline-grid;place-items:center;font-size:12px;flex:none}
+.chip{border:1px solid #c9d2e0;border-radius:999px;padding:0 8px;font-size:11.5px;color:#374151}
+.chip.s0{background:#fde8e8;border-color:#f3b4b4}.chip.s1{background:#fff3d6;border-color:#f2d38a}.chip.s2{background:#eef2f7}
+.objectives{white-space:pre-line}
+bdi{unicode-bidi:isolate;font-variant-numeric:tabular-nums}
+footer.end{margin-top:26px;border-top:1px solid #d5dbe6;padding-top:10px;color:#5b6576;font-size:11.5px}
+@media print{body{background:#fff}.toolbar{display:none}.sheet{box-shadow:none;margin:0;max-width:none;padding:0;border-radius:0}}
+@media (max-width:600px){.sheet{margin:0;border-radius:0;padding:18px 16px}header.top svg{width:44px;height:44px}.doc-kind{display:none}}
+`;
 
 export interface PlanReportInput {
   plan: Row; dates: Record<string, string | null>; deadlines: Row[]; landuse: Row[]; entities: Row[];
@@ -31,7 +65,7 @@ export interface PlanReportInput {
 }
 
 /** Human label for an evidence ref such as "DOC:12#p5" or "L:3". */
-function refLabel(ref: string, ev: Map<string, { label: string; source: string }>, docs: Map<number, Row>): string {
+export function refLabel(ref: string, ev: Map<string, { label: string; source: string }>, docs: Map<number, Row>): string {
   const [id = '', frag] = ref.split('#');
   const page = frag?.match(/^p(\d+)/)?.[1];
   if (id.startsWith('DOC:')) {
@@ -141,38 +175,7 @@ export function renderPlanReport(d: PlanReportInput): string {
 <html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>תוכנית ${esc(p.plan_number)} · מסמך העברה · PlanGuard AI</title>
 <style>
-@page{size:A4;margin:16mm 14mm 18mm}
-*{box-sizing:border-box}
-body{font-family:Heebo,Assistant,"Segoe UI",Arial,sans-serif;color:#101827;background:#eef2f7;margin:0;line-height:1.55;font-size:13.5px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.sheet{max-width:820px;margin:24px auto;background:#fff;padding:32px 36px;border-radius:12px;box-shadow:0 2px 16px rgba(16,24,39,.08)}
-.toolbar{position:sticky;top:0;z-index:2;display:flex;gap:10px;justify-content:center;align-items:center;padding:10px;background:#0b1220;color:#e6edf7;font-size:14px}
-.toolbar button{font:inherit;font-weight:700;background:#34C9C3;color:#0b1220;border:0;border-radius:8px;padding:8px 18px;cursor:pointer;min-height:40px}
-header.top{display:flex;align-items:center;gap:14px;border-bottom:3px solid #34C9C3;padding-bottom:14px;margin-bottom:18px}
-header.top svg{width:56px;height:56px;flex:none}
-.wordmark{font-size:22px;font-weight:800;letter-spacing:.2px}.wordmark span{color:#3B6FE0}
-.tagline{color:#4a5568;font-size:12.5px}
-.doc-kind{margin-inline-start:auto;text-align:left;color:#4a5568;font-size:12px}
-h1{font-size:21px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 8px;color:#0b1220;border-bottom:1.5px solid #d5dbe6;padding-bottom:4px;break-after:avoid}
-h3{font-size:14px;margin:14px 0 6px}
-.sub{color:#4a5568;margin:0 0 6px}
-table{width:100%;border-collapse:collapse;margin:6px 0}th,td{border:1px solid #d5dbe6;padding:5px 8px;text-align:right;vertical-align:top}
-thead th,tbody th{background:#F3F6FB;font-weight:600}tbody th{width:32%}
-tr{break-inside:avoid}
-.box{border-radius:8px;padding:9px 12px;margin:6px 0;border-inline-start:4px solid}
-.warn{background:#fff7e6;border-color:#F2B544}.ok{background:#e9f8f1;border-color:#2BB673}.info{background:#eaf1ff;border-color:#3B6FE0}.gap{background:#f3f4f6;border-color:#9aa5b4;color:#374151}
-.src{color:#5b6576;font-size:11.5px;margin-top:4px;display:block}
-.point{border:1px solid #d5dbe6;border-radius:10px;padding:10px 12px;margin:8px 0;break-inside:avoid}
-.point p{margin:6px 0}
-.point-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.point-head .num{background:#0b1220;color:#fff;border-radius:50%;width:22px;height:22px;display:inline-grid;place-items:center;font-size:12px;flex:none}
-.chip{border:1px solid #c9d2e0;border-radius:999px;padding:0 8px;font-size:11.5px;color:#374151}
-.chip.s0{background:#fde8e8;border-color:#f3b4b4}.chip.s1{background:#fff3d6;border-color:#f2d38a}.chip.s2{background:#eef2f7}
-.objectives{white-space:pre-line}
-bdi{unicode-bidi:isolate;font-variant-numeric:tabular-nums}
-footer.end{margin-top:26px;border-top:1px solid #d5dbe6;padding-top:10px;color:#5b6576;font-size:11.5px}
-@media print{body{background:#fff}.toolbar{display:none}.sheet{box-shadow:none;margin:0;max-width:none;padding:0;border-radius:0}}
-@media (max-width:600px){.sheet{margin:0;border-radius:0;padding:18px 16px}header.top svg{width:44px;height:44px}.doc-kind{display:none}}
-</style></head><body>
+${REPORT_CSS}</style></head><body>
 <div class="toolbar" role="toolbar" aria-label="פעולות מסמך"><span>לשמירה כקובץ PDF בחרו "שמירה כ-PDF" בחלון ההדפסה</span><button type="button" id="pg-print">שמירה כ-PDF / הדפסה</button></div>
 <main class="sheet">
 <header class="top">${LOGO_SVG}

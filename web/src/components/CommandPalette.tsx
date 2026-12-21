@@ -24,7 +24,10 @@ export function CommandPalette(props: { api: ApiClient; onClose: () => void; onP
 
   const base: Cmd[] = [
     { id: 'v-radar', label: 'מעבר לרדאר ולמפה', run: () => props.onView('radar') },
+    { id: 'v-digest', label: 'תקציר: מה חדש', run: () => props.onView('digest') },
     { id: 'v-cases', label: 'מעבר לתיקי פעולה', run: () => props.onView('cases') },
+    { id: 'v-local', label: 'פרסומי ועדות מקומיות', run: () => props.onView('local') },
+    { id: 'v-renewal', label: 'מתחמי התחדשות עירונית מוכרזים', run: () => props.onView('renewal') },
     { id: 'v-sources', label: 'סטטוס מקורות', run: () => props.onView('sources') },
     { id: 'v-settings', label: 'הגדרות ורשימות מעקב', run: () => props.onView('settings') },
     { id: 'theme', label: 'החלפת מצב בהיר / כהה', run: props.onToggleTheme },

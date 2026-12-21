@@ -9,7 +9,8 @@ import { CasesView, SourcesView, SettingsView } from './components/Views';
 import { Login } from './components/Login';
 import { CommandPalette } from './components/CommandPalette';
 import { LocalNotices } from './components/LocalNotices';
-import { IconBell, IconCase, IconList, IconMap, IconMoon, IconPanel, IconRadar, IconSearch, IconSettings, IconSource, IconSun } from './components/icons';
+import { DigestView, RenewalView } from './components/Extras';
+import { IconBell, IconBuilding, IconCase, IconDigest, IconList, IconMap, IconMoon, IconPanel, IconRadar, IconSearch, IconSettings, IconSource, IconSun } from './components/icons';
 import { Logo } from './components/Logo';
 
 export interface AppConfig {
@@ -22,7 +23,7 @@ export interface AppConfig {
   basemapLight: string;
 }
 
-export type View = 'radar' | 'local' | 'cases' | 'sources' | 'settings';
+export type View = 'radar' | 'digest' | 'local' | 'renewal' | 'cases' | 'sources' | 'settings';
 export type MobileTab = 'list' | 'map';
 
 export interface Selection { planNumber: string; lon?: number | null; lat?: number | null; source: 'map' | 'list' | 'search' }
@@ -100,7 +101,9 @@ export function App({ config }: { config: AppConfig }) {
 
   const nav: { id: View; label: string; icon: ReactElement }[] = [
     { id: 'radar', label: 'תוכניות', icon: <IconRadar /> },
+    { id: 'digest', label: 'תקציר', icon: <IconDigest /> },
     { id: 'local', label: 'פרסומי ועדות', icon: <IconList /> },
+    { id: 'renewal', label: 'התחדשות עירונית', icon: <IconBuilding /> },
     { id: 'cases', label: 'תיקים', icon: <IconCase /> },
     { id: 'sources', label: 'מקורות', icon: <IconSource /> },
     { id: 'settings', label: 'הגדרות', icon: <IconSettings /> },
@@ -158,6 +161,10 @@ export function App({ config }: { config: AppConfig }) {
           </>
         ) : view === 'cases' ? (
           <CasesView api={api} openCaseId={caseToOpen} onOpenPlan={(n) => { setView('radar'); select({ planNumber: n, source: 'list' }); }} onChanged={refreshStats} />
+        ) : view === 'digest' ? (
+          <DigestView api={api} onOpenPlan={(n) => { setView('radar'); select({ planNumber: n, source: 'list' }); }} onOpenCase={(id) => { setCaseToOpen(id); setView('cases'); }} />
+        ) : view === 'renewal' ? (
+          <RenewalView api={api} onOpenPlan={(n) => { setView('radar'); select({ planNumber: n, source: 'list' }); }} />
         ) : view === 'local' ? (
           <LocalNotices api={api} onOpenPlan={(n) => { setView('radar'); select({ planNumber: n, source: 'list' }); }} />
         ) : view === 'sources' ? (
@@ -175,7 +182,7 @@ export function App({ config }: { config: AppConfig }) {
           <button aria-current={view === 'radar' && tab === 'list' ? 'page' : undefined} onClick={() => { setView('radar'); setTab('list'); }}><IconList /><span>תוצאות</span></button>
           <button aria-current={view === 'radar' && tab === 'map' ? 'page' : undefined} onClick={() => { setView('radar'); setTab('map'); }}><IconMap /><span>מפה</span></button>
           <button aria-current={view === 'cases' ? 'page' : undefined} onClick={() => setView('cases')}><IconCase /><span>תיקים</span></button>
-          <button aria-current={view === 'sources' ? 'page' : undefined} onClick={() => setView('sources')}><IconSource /><span>מקורות</span></button>
+          <button aria-current={view === 'digest' ? 'page' : undefined} onClick={() => setView('digest')}><IconDigest /><span>תקציר</span></button>
           <button aria-current={view === 'settings' ? 'page' : undefined} onClick={() => setView('settings')}><IconSettings /><span>הגדרות</span></button>
         </nav>
       </div>

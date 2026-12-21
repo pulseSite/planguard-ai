@@ -35,6 +35,8 @@ export const EVENT_LABELS: Record<string, string> = {
   quantities_changed: 'שינוי כמויות',
   geometry_changed: 'שינוי גבול',
   document_new: 'מסמך חדש',
+  deposit_approaching: 'בדרך להפקדה',
+  objections_stage: 'שלב ההתנגדויות',
 };
 export const SIG_LABELS: Record<string, string> = { high: 'דחוף', medium: 'מומלץ לבדיקה', low: 'מידע' };
 export const STATE_LABELS: Record<string, string> = { approved: 'מאושר', proposed: 'מוצע', delta: 'שינוי מוצע', unknown: 'לא ידוע' };
