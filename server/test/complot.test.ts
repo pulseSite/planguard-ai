@@ -20,6 +20,9 @@ describe('Complot local notices', () => {
   it('treats a non-results page (e.g. a bot challenge) as unavailable', () => {
     expect(() => parseComplotResults('<html><title>Just a moment...</title></html>')).toThrow(SourceUnavailableError);
   });
+  it("reads the service's no-results page as an empty answer", () => {
+    expect(parseComplotResults('<div>מצטערים, לא אותרו תוצאות התואמות את מאפייני החיפוש שהוגדרו. ERR_NO_RESULTS</div>')).toEqual([]);
+  });
   it('builds the date-range URL in the service format', () => {
     expect(complotUrl(27, '2026-12-01', '2026-12-20')).toContain('siteid=27&y=0&df=01/12/2026&dt=20/12/2026');
   });
