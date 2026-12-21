@@ -337,6 +337,15 @@ export async function buildApp(): Promise<FastifyInstance> {
     });
 
     // Local committees' notices still inside a typical objection window (הקלה/שימוש חורג: 14 days; deposits: 60).
+    // Members can ask for a fresh read of the committees (picked up by the relay within 15 minutes).
+    r.post('/api/local-notices/refresh', async (req, reply) => {
+      await asUser(req, async (c) => { await c.query('select 1'); });
+      if (!relayEnabled()) return reply.code(409).send({ error: 'סריקת הוועדות לא מוגדרת בשרת' });
+      if (Date.now() - Math.max(relayState.requestedAt, relayState.startedAt) < 30 * 60 * 1000) return { queued: true, already: true };
+      relayState.requestedAt = Date.now();
+      return { queued: true };
+    });
+
     r.get<{ Querystring: { committee?: string; kind?: string; q?: string } }>('/api/local-notices', (req) => asUser(req, async (c) => {
       const args: unknown[] = [];
       const where = [`(n.publication_date >= (now() at time zone 'Asia/Jerusalem')::date - case when n.doc_type like '%הפקד%' then 60 else 21 end)`];
@@ -610,8 +619,17 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.decorate('startDailyRun', startDailyRun);
   // Relay in Israel: the committees' service doesn't answer servers abroad, so a small Israeli server fetches the
   // public pages we list here and posts them back. Parsing, checks and storage stay here.
+  // The relay asks every 15 minutes; it gets work once a day (from 06:30 Israel time) or when a member asked
+  // for a fresh read on the committees screen. Otherwise the list is empty and the relay exits.
   app.get('/api/internal/relay/local-jobs', { preHandler: requireRelay }, async () => {
     const to = israelDate();
+    const hm = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+    const readToday = await withService(async (c) => (await c.query<{ n: number }>(
+      `select count(*)::int n from local_committees where active and last_status in ('ok','empty')
+          and (last_checked_at at time zone 'Asia/Jerusalem')::date = $1::date`, [to])).rows[0]!.n);
+    const requested = relayState.requestedAt > relayState.startedAt;
+    if (!requested && (readToday > 0 || hm < '06:30')) return { from: to, to, delay_ms: LOCAL_DELAY_MS, jobs: [] };
+    relayState.startedAt = Date.now();
     const hasRead = await withService(async (c) => (await c.query<{ n: number }>("select count(*)::int n from local_committees where active and last_status in ('ok','empty')")).rows[0]!.n);
     const f = new Date(`${to}T12:00:00Z`); f.setUTCDate(f.getUTCDate() - (hasRead ? 14 : 30));
     const from = f.toISOString().slice(0, 10);
@@ -644,6 +662,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 }
 
 export { withService };
+const relayState = { requestedAt: 0, startedAt: 0 };
 export const relayEnabled = () => (process.env.RELAY_TOKEN ?? '').length >= 32;
 
 declare module 'fastify' {
