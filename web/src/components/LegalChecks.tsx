@@ -1,3 +1,4 @@
+import { refFallback } from '../lib/format';
 import type { ReactNode } from 'react';
 /**
  * "בדיקה מול החוק": the plan read against provisions of planning law that its own data shows may apply.
@@ -30,7 +31,7 @@ export function LegalChecks(props: { legal: any; aiFindings: any[]; evidence: Ma
   const refList = (refs: string[]) => (
     <ul>{refs.map((r) => {
       const e = evidence.get(r.split('#')[0]!);
-      return <li key={r} className="evidence">{e ? <>{evidenceText(e)} · מקור: {e.source?.startsWith('https://') ? <a href={e.source} target="_blank" rel="noopener noreferrer">נוסח ההוראה</a> : e.source}</> : <>{r.startsWith('DOC:') ? `מסמך התוכנית, ${r.split('#')[1]?.replace('p', 'עמ\' ') ?? ''}` : `${r} (הנתון השתנה מאז)`}</>}</li>;
+      return <li key={r} className="evidence">{e ? <>{evidenceText(e)} · מקור: {e.source?.startsWith('https://') ? <a href={e.source} target="_blank" rel="noopener noreferrer">נוסח ההוראה</a> : e.source}</> : <>{r.startsWith('DOC:') ? `מסמך התוכנית, ${r.split('#')[1]?.replace('p', 'עמ\' ') ?? ''}` : refFallback(r)}</>}</li>;
     })}</ul>
   );
 

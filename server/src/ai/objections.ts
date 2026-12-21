@@ -125,6 +125,14 @@ export async function buildEvidence(c: pg.PoolClient, planId: number): Promise<{
 
 // Precedents and legal provisions are left out of the hash: a growing library must not re-run (and re-bill) every
 // analysis. The provisions follow from the plan data, which is hashed. New analyses and manual re-runs get them.
+const DATE_LABELS_HE: Record<string, string> = {
+  received: 'קבלת תוכנית', threshold: 'עמידה בתנאי סף', deposit_discussion: 'דיון בהפקדה',
+  newspaper_publication: 'פרסום בעיתונים', gazette_publication: 'פרסום ברשומות', objection_deadline: 'אחרון להתנגדויות',
+  last_deposit: 'אחרון להפקדה', approval_discussion: 'דיון באישור', last_update: 'עדכון אחרון במקור',
+};
+/** Plain-Hebrew label for display (stored labels keep their form so analysis input hashes don't change). */
+export const displayLabel = (label: string) => label.replace(/^תאריך: ([a-z_]+)$/, (_m, k: string) => `תאריך: ${DATE_LABELS_HE[k] ?? 'תאריך בתוכנית'}`);
+
 export const evidenceHash = (evidence: Evidence[]) =>
   createHash('sha256').update(JSON.stringify(evidence.filter((e) => !e.id.startsWith('PREC:') && !e.id.startsWith('LAW:')))).digest('hex');
 

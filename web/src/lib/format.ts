@@ -54,3 +54,13 @@ export const CATEGORY_META = {
   approved: { label: 'מאושרת', color: '#5385F5', dash: [1, 0] },
   other: { label: 'אחר', color: '#a9b4c8', dash: [1, 0] },
 } as const;
+
+/** Plain-Hebrew name for an evidence id whose data is no longer in the list (never show raw ids). */
+export function refFallback(r: string): string {
+  const [id = '', frag] = r.split('#');
+  const page = frag?.match(/^p(\d+)/)?.[1];
+  const kind = id.startsWith('DOC:') ? 'מסמך התוכנית' : id.startsWith('Q:') ? 'כמות בטבלת התוכנית' : id.startsWith('D:') ? 'תאריך בתוכנית'
+    : id.startsWith('L:') ? 'ייעוד קרקע בתוכנית' : id.startsWith('E:') ? 'סימון בתוכנית' : id.startsWith('PREC:') ? 'תקדים'
+    : id.startsWith('LAW:') ? 'הוראת חוק' : 'נתון מהתוכנית';
+  return `${kind}${page ? `, עמ' ${page}` : ''} (הנתון השתנה מאז הניתוח)`;
+}
