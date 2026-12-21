@@ -29,6 +29,8 @@ const decode = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ')
 
 /** Parse the results HTML: one table per section ("פרסומי בקשה", "פרסומי תוכניות"). */
 export function parseComplotResults(html: string): LocalNotice[] {
+  // The service's own "no results" page (e.g. a committee with nothing in the range): an empty answer, not a block.
+  if (/ERR_NO_RESULTS/.test(html) && html.length < 5000) return [];
   if (!/<table/i.test(html) || !/פרסומי/.test(html)) throw new SourceUnavailableError('complot: unexpected response (not a results page)');
   const out: LocalNotice[] = [];
   const sections = html.split(/<h2[^>]*>/i).slice(1);
