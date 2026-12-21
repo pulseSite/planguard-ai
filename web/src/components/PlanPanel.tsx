@@ -170,7 +170,7 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
               <thead><tr><th scope="col">נתון</th><th scope="col">מצב</th><th scope="col">ערך</th></tr></thead>
               <tbody>
                 {d.facts.map((f: any, i: number) => (
-                  <tr key={i}><td>{f.field}<div className="evidence">שדה <bdi className="ltr">{f.source_field}</bdi></div></td><td>{STATE_LABELS[f.state]}</td><td><bdi className="num">{fmtNum(f.value)}</bdi> {f.unit}</td></tr>
+                  <tr key={i}><td>{f.field}<div className="evidence">מקור: טבלת הכמויות במאגר התוכניות של מנהל התכנון</div></td><td>{STATE_LABELS[f.state]}</td><td><bdi className="num">{fmtNum(f.value)}</bdi> {f.unit}</td></tr>
                 ))}
               </tbody>
             </table>
@@ -187,7 +187,7 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
             <dt>סוג</dt><dd>{p.authority_level ?? '—'}</dd>
             <dt>שטח</dt><dd><bdi className="num">{fmtNum(p.area_dunam)}</bdi> דונם (במקור) · <bdi className="num">{fmtNum(Math.round(p.area_m2_computed ?? 0))}</bdi> מ"ר (מחושב)</dd>
             {latest && Object.entries(latest.dates ?? {}).filter(([, v]) => v).map(([k, v]) => (
-              <Fragment key={k}><dt>{DATE_LABELS[k] ?? k}</dt><dd className="num">{fmtDate(v as string)}</dd></Fragment>
+              <Fragment key={k}><dt>{DATE_LABELS[k] ?? 'תאריך בתוכנית'}</dt><dd className="num">{fmtDate(v as string)}</dd></Fragment>
             ))}
           </dl>
           {p.objectives && <><h3 style={{ marginTop: 12 }}>מטרות התוכנית (כלשון המקור)</h3><p className="small" style={{ margin: 0, whiteSpace: 'pre-line' }}>{p.objectives}</p></>}

@@ -230,8 +230,8 @@ export function SourcesView({ api }: { api: ApiClient }) {
               <dt>ניסיון אחרון</dt><dd>{fmtDateTime(s.last_attempt_at)}</dd>
               <dt>עדכון מקור אחרון שנקלט</dt><dd className="num">{fmtDate(s.cursor_value)}</dd>
               <dt>תוכניות שמורות</dt><dd className="num">{fmtNum(s.plans_stored)}</dd>
-              <dt>רישיון</dt><dd>{s.license}</dd>
-              <dt>כתובת</dt><dd><bdi className="ltr small" style={{ wordBreak: 'break-all' }}>{s.base_url}</bdi></dd>
+              <dt>רישיון</dt><dd>{/CC-BY/.test(s.license ?? '') ? 'מידע פתוח, מותר לשימוש עם ציון המקור' : s.license}</dd>
+              <dt>כתובת</dt><dd>{s.base_url ? <a href={s.base_url} target="_blank" rel="noopener noreferrer">פתיחת המקור</a> : '—'}</dd>
             </dl>
             <p className="small">{s.coverage_note}</p>
             <h3 className="small muted">כיסוי לפי מחוז (מה שנקלט בפועל, לא כלל התוכניות בארץ)</h3>

@@ -16,7 +16,7 @@ import { renderPlanReport } from './planReport.ts';
 import { syncLocalNotices, planLocalJobs, ingestRelayedHtml, LOCAL_DELAY_MS, MAX_SITE_ID } from '../worker/localNotices.ts';
 import { SourceUnavailableError } from '../sources/xplan.ts';
 import { LAW_DISCLAIMER_HE } from '../ai/legal.ts';
-import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, evidenceHash, monthlyBudgetUsd, AI_MODEL } from '../ai/objections.ts';
+import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, displayLabel, evidenceHash, monthlyBudgetUsd, AI_MODEL } from '../ai/objections.ts';
 
 const DEFAULT_BANDS = [50, 100, 200, 500];
 const MAX_PDF_BYTES = 30 * 1024 * 1024; // the model reads PDFs up to 32 MB per request
@@ -233,7 +233,7 @@ export async function buildApp(): Promise<FastifyInstance> {
         enabled: aiEnabled(), model: AI_MODEL,
         budget: { monthly_usd: monthlyBudgetUsd(), spent_usd: Number(spent.rows[0]?.s ?? 0) },
         analysis: latest, stale: latest ? latest.input_hash !== evidenceHash(evidence) : null,
-        evidence: evidence.map((e) => ({ id: e.id, label: e.label, value: e.value, source: e.source })),
+        evidence: evidence.map((e) => ({ id: e.id, label: displayLabel(e.label), value: e.value, source: e.source })),
         // Check against planning law, from the plan's own data. Works without the model; never legal advice.
         legal: { disclaimer: LAW_DISCLAIMER_HE, checked_at: new Date().toISOString(), results: built?.legal ?? [] },
       };
@@ -277,7 +277,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       const html = renderPlanReport({
         plan: out.plan, dates: (out.version?.fields_json as any)?.dates ?? {}, deadlines: out.deadlines, landuse: out.landuse, entities: out.entities,
         featuresCheckedAt: out.plan.features_checked_at, analysis: out.analysis,
-        evidence: out.evidence.map((e) => ({ id: e.id, label: e.label, source: e.source })),
+        evidence: out.evidence.map((e) => ({ id: e.id, label: displayLabel(e.label), source: e.source })),
         documents: out.documents.map((x: any) => ({ ...x, file_name: nameById.get(Number(x.id)) })), notices: out.notices, events: out.events,
         today: israelDate(new Date()), legal: out.legal,
       });

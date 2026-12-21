@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ApiClient } from '../lib/api';
-import { fmtDateTime } from '../lib/format';
+import { fmtDateTime, refFallback } from '../lib/format';
 import { LegalChecks } from './LegalChecks';
 
 const STRENGTH_ORDER: Record<string, number> = { 'גבוהה': 0, 'בינונית': 1, 'נמוכה': 2 };
@@ -59,7 +59,7 @@ export function ObjectionPoints(props: { api: ApiClient; planNumber: string }) {
                       <ul>{pt.evidence_refs.map((r: string) => {
                         const e = ev.get(r);
                         if (e && r.startsWith('PREC:')) return <li key={r} className="evidence">{e.label} · {e.value?.['ערכאה']}{e.value?.['תאריך החלטה'] ? ` · ${e.value['תאריך החלטה']}` : ''} · {e.value?.['תוצאה']} · <strong>{e.value?.['אימות']}</strong> · <a href={e.source} target="_blank" rel="noopener noreferrer">מקור ההחלטה</a></li>;
-                        return <li key={r} className="evidence">{e ? <>{e.label}: {typeof e.value === 'object' ? Object.entries(e.value).filter(([, v]) => v != null).map(([k, v]) => `${k} ${v}`).join(' · ') : String(e.value).slice(0, 300)} · מקור: {e.source}</> : <>{r} (הנתון השתנה מאז הניתוח)</>}</li>;
+                        return <li key={r} className="evidence">{e ? <>{e.label}: {typeof e.value === 'object' ? Object.entries(e.value).filter(([, v]) => v != null).map(([k, v]) => `${k} ${v}`).join(' · ') : String(e.value).slice(0, 300)} · מקור: {e.source}</> : <>{refFallback(r)}</>}</li>;
                       })}</ul>
                     </details>
                   </li>
@@ -68,13 +68,12 @@ export function ObjectionPoints(props: { api: ApiClient; planNumber: string }) {
               {!!result.gaps?.length && (
                 <div className="gap-box"><strong>פערים במידע:</strong><ul>{result.gaps.map((g: string, i: number) => <li key={i}>{g}</li>)}</ul></div>
               )}
-              <p className="evidence">נוצר {fmtDateTime(a.created_at)} · מודל {a.served_model ?? a.model}{d.stale ? ' · נתוני התוכנית התעדכנו מאז, הניתוח יתעדכן' : ''}</p>
+              <p className="evidence">נוצר {fmtDateTime(a.created_at)}{d.stale ? ' · נתוני התוכנית התעדכנו מאז, הניתוח יתעדכן' : ''}</p>
             </>
           )}
           {d.enabled && (
             <div className="actions" style={{ marginTop: 8 }}>
               <button className="btn" onClick={run} disabled={running}>{running ? 'מנתח… (עד דקה)' : a ? 'נתח מחדש' : 'נתח עכשיו'}</button>
-              <span className="small muted">הוצאה החודש: ${Number(d.budget.spent_usd).toFixed(2)} מתוך ${d.budget.monthly_usd}</span>
             </div>
           )}
           {err && <div className="err" role="alert">{err}</div>}
