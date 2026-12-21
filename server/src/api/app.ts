@@ -631,7 +631,8 @@ export async function buildApp(): Promise<FastifyInstance> {
       `select count(*)::int n from local_committees where active and last_status in ('ok','empty')
           and (last_checked_at at time zone 'Asia/Jerusalem')::date = $1::date`, [to])).rows[0]!.n);
     const requested = relayState.requestedAt > relayState.startedAt;
-    if (!requested && (readToday > 0 || hm < '06:30')) return { from: to, to, delay_ms: LOCAL_DELAY_MS, jobs: [] };
+    // After a stop (block, rate limit or unexpected page) wait for the next day unless a member asks again.
+    if (!requested && (readToday > 0 || hm < '06:30' || relayState.blockedDay === to)) return { from: to, to, delay_ms: LOCAL_DELAY_MS, jobs: [] };
     relayState.startedAt = Date.now();
     const hasRead = await withService(async (c) => (await c.query<{ n: number }>("select count(*)::int n from local_committees where active and last_status in ('ok','empty')")).rows[0]!.n);
     const f = new Date(`${to}T12:00:00Z`); f.setUTCDate(f.getUTCDate() - (hasRead ? 14 : 30));
@@ -646,7 +647,13 @@ export async function buildApp(): Promise<FastifyInstance> {
       req.log.info(`local notices (relay): site ${b.site_id} → ${out.stored} new${out.discovered ? ', new committee' : ''}`);
       return { stored: out.stored, stop: false };
     } catch (e) {
-      if (e instanceof SourceUnavailableError) { req.log.info(`local notices (relay): stopped, ${e.message}`); return { stored: 0, stop: true, reason: e.message }; }
+      if (e instanceof SourceUnavailableError) {
+        // What came back, for diagnosis: status, size and the start of the page as plain text (public page, no personal data).
+        const head = (b.html ?? '').replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+        req.log.info(`local notices (relay): stopped at site ${b.site_id}, ${e.message} · HTTP ${b.status} · ${(b.html ?? '').length} chars · "${head}"`);
+        relayState.blockedDay = israelDate();
+        return { stored: 0, stop: true, reason: e.message };
+      }
       throw e;
     }
   });
@@ -665,7 +672,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 }
 
 export { withService };
-const relayState = { requestedAt: 0, startedAt: 0 };
+const relayState = { requestedAt: 0, startedAt: 0, blockedDay: '' };
 export const relayEnabled = () => (process.env.RELAY_TOKEN ?? '').length >= 32;
 
 declare module 'fastify' {
