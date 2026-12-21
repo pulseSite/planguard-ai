@@ -1,6 +1,7 @@
 // Per-plan handoff document: self-contained Hebrew RTL HTML laid out for A4, saved as PDF from the browser's
 // print dialog. Only stored, sourced values are shown; gaps are shown as gaps. No contact details of anyone.
 import { LOGO_SVG } from './logo.ts';
+import { LAW_DISCLAIMER_HE, type LegalResult } from '../ai/legal.ts';
 
 type Row = Record<string, any>;
 
@@ -25,6 +26,8 @@ export interface PlanReportInput {
   plan: Row; dates: Record<string, string | null>; deadlines: Row[]; landuse: Row[]; entities: Row[];
   featuresCheckedAt: unknown; analysis: Row | null; evidence: { id: string; label: string; source: string }[];
   documents: Row[]; notices: Row[]; events: Row[]; today: string; generatedAt?: Date;
+  /** Automatic check against planning law (from the plan's data). */
+  legal?: LegalResult[];
 }
 
 /** Human label for an evidence ref such as "DOC:12#p5" or "L:3". */
@@ -87,6 +90,27 @@ export function renderPlanReport(d: PlanReportInput): string {
   } else {
     aiHtml = '<p class="box gap">עדיין אין ניתוח לתוכנית זו. אפשר להפעיל אותו מכרטיס התוכנית במערכת.</p>';
   }
+
+  // Check against planning law: automatic results from the plan's data, then the AI's reading of them (if any).
+  const legal = d.legal ?? [];
+  const aiLegal: Row[] = a?.status === 'succeeded' ? (a.result?.legal_findings ?? []) : [];
+  const legalCls: Record<string, string> = { possible_gap: 'warn', verify: 'info', info: 'gap' };
+  const legalHtml = `<p class="box warn">${esc(LAW_DISCLAIMER_HE)}</p>
+    ${legal.length ? legal.map((r) => `
+      <div class="point">
+        <div class="point-head"><strong>${esc(r.title)}</strong><span class="chip">${esc(r.section)}</span><span class="chip ${r.status === 'possible_gap' ? 's0' : r.status === 'verify' ? 's1' : 's2'}">${esc(r.status_he)}</span></div>
+        <p class="box ${legalCls[r.status]}"><strong>מה נמצא בתוכנית:</strong> ${esc(r.finding_he)}</p>
+        <p><strong>המלצה:</strong> ${esc(r.recommendation_he)}</p>
+        <p><strong>מה החוק קובע:</strong> ${esc(r.requirement_he)}</p>
+        <div class="src">מקור: ${esc(r.law)}, ${esc(r.section)} · ${esc(r.verification_he)} · ראיות: ${r.evidence_refs.map((x) => esc(refLabel(x, ev, docs))).join(' · ')}</div>
+      </div>`).join('') : '<p class="box gap">בנתוני התוכנית לא נמצאו סימנים להוראות החוק שנבדקות אוטומטית. אין להסיק מכך שהתוכנית תקינה.</p>'}
+    ${aiLegal.length ? `<h3>קריאת הטיוטה (AI) מול החוק</h3>${aiLegal.map((f) => `
+      <div class="point">
+        <div class="point-head"><strong>${esc(f.title)}</strong><span class="chip ${f.status === 'פער אפשרי' ? 's0' : 's1'}">${esc(f.status)}</span></div>
+        <p>${esc(f.finding)}</p>
+        <p><strong>המלצה:</strong> ${esc(f.recommendation)}</p>
+        <div class="src">ראיות: ${[...(f.law_refs ?? []), ...(f.evidence_refs ?? [])].map((x: string) => esc(refLabel(x, ev, docs))).join(' · ')}</div>
+      </div>`).join('')}` : ''}`;
 
   const landuseHtml = d.landuse.length
     ? `<table><thead><tr><th>ייעוד קרקע</th><th>תאים</th><th>דונם לפי התוכנית</th><th>דונם מחושב</th></tr></thead><tbody>
@@ -179,6 +203,9 @@ ${p.objectives ? `<h3>מטרות ועיקרי הוראות (כלשון המקו�
 
 <h2>נקודות אפשריות להתנגדות</h2>
 ${aiHtml}
+
+<h2>בדיקה מול חוק התכנון והבנייה</h2>
+${legalHtml}
 
 <h2>מה התוכנית קובעת</h2>
 ${landuseHtml}

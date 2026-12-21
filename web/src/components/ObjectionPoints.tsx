@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ApiClient } from '../lib/api';
 import { fmtDateTime } from '../lib/format';
+import { LegalChecks } from './LegalChecks';
 
 const STRENGTH_ORDER: Record<string, number> = { 'גבוהה': 0, 'בינונית': 1, 'נמוכה': 2 };
 
@@ -33,6 +34,7 @@ export function ObjectionPoints(props: { api: ApiClient; planNumber: string }) {
   const points = result ? [...result.points].sort((x: any, y: any) => (STRENGTH_ORDER[x.strength] ?? 3) - (STRENGTH_ORDER[y.strength] ?? 3)) : [];
 
   return (
+    <>
     <section aria-labelledby="pp-ai">
       <h3 id="pp-ai">נקודות אפשריות להתנגדות <span className="status-chip">טיוטת AI</span></h3>
       {!d ? <div className="skeleton" /> : d.error ? <div className="gap-box">לא ניתן לטעון את ניתוח ה-AI כרגע.</div> : (
@@ -79,5 +81,7 @@ export function ObjectionPoints(props: { api: ApiClient; planNumber: string }) {
         </>
       )}
     </section>
+    {d && !d.error && <LegalChecks legal={d.legal} aiFindings={result?.legal_findings ?? []} evidence={ev} />}
+    </>
   );
 }

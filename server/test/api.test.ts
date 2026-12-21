@@ -136,6 +136,11 @@ describe('plan documents and AI analysis', () => {
     expect(r.enabled).toBe(false);
     expect(r.evidence.some((e: any) => e.id.startsWith('DOC:'))).toBe(true);
     expect((await call('POST', '/api/plans/FIXTURE-001/analysis', tA)).status).toBe(409);
+    // The check against planning law runs without the model, from the plan's own data; each result is also LAW: evidence.
+    expect(r.legal.disclaimer).toContain('אינו ייעוץ משפטי');
+    expect(r.evidence.some((e: any) => e.id === 'Q:quantity_delta_120')).toBe(true);
+    expect(r.evidence.filter((e: any) => e.id.startsWith('LAW:')).map((e: any) => e.id.slice(4)))
+      .toEqual(r.legal.results.map((x: any) => x.slug));
   });
   it('builds the handoff document for members only, with the uploaded file listed', async () => {
     const r = await app.inject({ method: 'GET', url: '/api/plans/FIXTURE-001/report', headers: { authorization: `Bearer ${tA}` } });
@@ -144,6 +149,8 @@ describe('plan documents and AI analysis', () => {
     const html = r.body;
     expect(html).toContain('FIXTURE-001');
     expect(html).toContain('תקנון.pdf');
+    expect(html).toContain('בדיקה מול חוק התכנון והבנייה');
+
     expect((await call('GET', '/api/plans/FIXTURE-001/report', tOut)).status).toBe(403);
   });
 });
