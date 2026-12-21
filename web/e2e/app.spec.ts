@@ -67,6 +67,27 @@ test('search by plan number and open a case + export', async ({ page }) => {
   expect((await download).suggestedFilename()).toMatch(/^planguard-.*\.html$/);
 });
 
+test('change a case status with a reason and filter the case list', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('listbox', { name: 'תוצאות' }).getByRole('option').first().click();
+  await page.getByRole('complementary', { name: 'כרטיס תוכנית' }).getByRole('button', { name: /פתיחת תיק פעולה|מעבר לתיק הפעולה/ }).click();
+  await expect(page.getByRole('heading', { name: 'סטטוס' })).toBeVisible({ timeout: 20_000 });
+  const lawyer = page.getByRole('button', { name: 'הועבר לעורך דין / בעל מקצוע', exact: true });
+  const target = (await lawyer.getAttribute('aria-current')) === 'true' ? 'בטיפול' : 'הועבר לעורך דין / בעל מקצוע';
+  await page.getByRole('button', { name: target, exact: true }).click();
+  await page.getByLabel(/הערה לשינוי|למה\?/).fill('בדיקת מערכת');
+  await page.getByRole('button', { name: `העברה ל"${target}"` }).click();
+  await expect(page.getByRole('button', { name: target, exact: true })).toHaveAttribute('aria-current', 'true');
+  await page.getByText(/היסטוריית סטטוס/).click();
+  await expect(page.getByText('בדיקת מערכת').first()).toBeVisible();
+  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()).violations).toEqual([]);
+  await shot(page, 'case-status');
+  await page.getByRole('button', { name: '→ כל התיקים' }).click();
+  await page.getByRole('button', { name: /^סגורים/ }).click();
+  await page.getByRole('button', { name: /^פעילים/ }).click();
+  await expect(page.locator('.card.item').first()).toBeVisible();
+});
+
 test('source health shows real runs', async ({ page }) => {
   await signIn(page);
   await page.getByRole('button', { name: /סריקה/ }).first().click();

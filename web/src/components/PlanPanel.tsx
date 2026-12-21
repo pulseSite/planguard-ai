@@ -4,6 +4,7 @@ import { PlanDocuments } from './PlanDocuments';
 import type { ApiClient } from '../lib/api';
 import { EVENT_LABELS, SIG_LABELS, STATE_LABELS, daysUntil, fmtDate, fmtDateTime, fmtNum, todayIsrael } from '../lib/format';
 import { IconClose, IconExternal, IconFile } from './icons';
+import { CaseStatusChip } from './CaseStatusChip';
 
 const DATE_LABELS: Record<string, string> = {
   received: 'קבלת תוכנית', threshold: 'עמידה בתנאי סף', deposit_discussion: 'דיון בהפקדה',
@@ -221,6 +222,7 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
           <div className="actions">
             <button className="btn" onClick={openReport} disabled={reportBusy}><IconFile size={18} />{reportBusy ? 'מכין מסמך…' : 'מסמך PDF להעברה'}</button>
             <button className="btn primary" onClick={openCase} disabled={busy}>{d.cases?.[0] ? 'מעבר לתיק הפעולה' : busy ? 'פותח…' : 'פתיחת תיק פעולה'}</button>
+            {d.cases?.[0] && <span>סטטוס התיק: <CaseStatusChip status={d.cases[0].status} /></span>}
           </div>
         </section>
       </>}

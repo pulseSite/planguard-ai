@@ -182,3 +182,14 @@ table.data th { color: var(--text-2); font-weight: 600; }
 @media (min-width: 901px) { .grip { display: none; } }
 .legal-info-group { margin: 6px 0 10px; }
 .legal-info-group > summary { cursor: pointer; font-size: 14px; padding: 4px 0; }
+
+/* Case statuses: colour always paired with the text label */
+.case-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 16px; }
+.case-filter-status { margin-bottom: 0; min-width: 200px; }
+.case-st::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--case-st-c, var(--blue)); }
+.case-st.case-st-monitoring::before { background: transparent; border: 2px dashed var(--amber); width: 6px; height: 6px; }
+.case-st.case-st-closed::before { background: var(--green); border-radius: 2px; }
+.case-st-group { margin: 8px 0; }
+.case-st-confirm { margin-top: 12px; padding: 12px; border: 1px solid var(--accent); border-radius: var(--radius-m); background: var(--surface-2); }
+.case-st-history { margin-top: 12px; }
+.case-st-history summary { cursor: pointer; }

@@ -1,31 +1,65 @@
 import { useEffect, useState } from 'react';
 import type { ApiClient } from '../lib/api';
 import type { Auth } from '../lib/auth';
-import { CASE_STATUS, EVENT_LABELS, fmtDate, fmtDateTime, fmtNum, fmtRelative } from '../lib/format';
+import { EVENT_LABELS, fmtDate, fmtDateTime, fmtNum, fmtRelative } from '../lib/format';
+import { CASE_STATUSES, CASE_STATUS_INFO, caseStatusLabel, type CaseStatus, type CaseStatusGroup } from '../lib/caseStatus';
+import { CaseStatusChip, groupOf } from './CaseStatusChip';
 
 // ───────────────────────────── Cases ─────────────────────────────
+const GROUPS: { id: CaseStatusGroup | 'all'; label: string; empty: string }[] = [
+  { id: 'active', label: 'פעילים', empty: 'אין תיקים פעילים. פותחים תיק מתוך כרטיס תוכנית ברדאר.' },
+  { id: 'monitoring', label: 'במעקב', empty: 'אין תיקים במעקב בלבד.' },
+  { id: 'closed', label: 'סגורים', empty: 'אין תיקים שטופלו או סומנו כלא רלוונטיים.' },
+  { id: 'all', label: 'הכול', empty: 'עוד לא נפתחו תיקים. פותחים תיק מתוך כרטיס תוכנית ברדאר.' },
+];
 export function CasesView(props: { api: ApiClient; openCaseId: string | null; onOpenPlan: (n: string) => void; onChanged: () => void }) {
   const { api } = props;
   const [items, setItems] = useState<any[] | null>(null);
   const [open, setOpen] = useState<string | null>(props.openCaseId);
   const [error, setError] = useState<string | null>(null);
+  const [group, setGroup] = useState<CaseStatusGroup | 'all'>('active');
+  const [status, setStatus] = useState<string>('');
   const reload = () => api.get('/api/cases').then((r) => setItems(r.items)).catch((e) => setError(e.message));
   useEffect(() => { reload(); }, [api]);
   useEffect(() => { setOpen(props.openCaseId); }, [props.openCaseId]);
 
-  if (open) return <CaseDetail api={api} id={open} onBack={() => { setOpen(null); reload(); props.onChanged(); }} onOpenPlan={props.onOpenPlan} />;
+  if (open) return <CaseDetail api={api} id={open} onBack={() => { setOpen(null); reload(); props.onChanged(); }} onOpenPlan={props.onOpenPlan} onChanged={props.onChanged} />;
+  const count = (g: CaseStatusGroup | 'all') => items?.filter((k) => g === 'all' || groupOf(k.status) === g).length ?? 0;
+  const shown = items?.filter((k) => (group === 'all' || groupOf(k.status) === group) && (!status || k.status === status));
+  const statusesInGroup = CASE_STATUSES.filter((s) => group === 'all' || CASE_STATUS_INFO[s].group === group);
   return (
     <main className="view">
       <h1>תיקי פעולה</h1>
       {error && <div className="err" role="alert">{error}</div>}
       {items === null && !error && <div role="status">{[0, 1, 2].map((i) => <div key={i} className="skeleton" />)}</div>}
-      {items?.length === 0 && <div className="card"><p>אין תיקים פעילים. פותחים תיק מתוך כרטיס תוכנית ברדאר.</p></div>}
+      {items && (
+        <div className="case-filters">
+          <div className="actions" role="group" aria-label="סינון לפי מצב התיק">
+            {GROUPS.map((g) => (
+              <button key={g.id} className="btn" aria-pressed={group === g.id} onClick={() => { setGroup(g.id); setStatus(''); }}>
+                {g.label} <bdi className="num">({count(g.id)})</bdi>
+              </button>
+            ))}
+          </div>
+          {statusesInGroup.length > 1 && (
+            <div className="field case-filter-status">
+              <label htmlFor="c-filter-st">סטטוס</label>
+              <select id="c-filter-st" value={status} onChange={(e) => setStatus(e.target.value)}>
+                <option value="">כל הסטטוסים</option>
+                {statusesInGroup.map((s) => <option key={s} value={s}>{CASE_STATUS_INFO[s].label}</option>)}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
+      {shown?.length === 0 && <div className="card"><p>{status ? 'אין תיקים בסטטוס הזה.' : GROUPS.find((g) => g.id === group)!.empty}</p></div>}
       <div className="cards">
-        {items?.map((k) => (
+        {shown?.map((k) => (
           <button key={k.id} className="card item" onClick={() => setOpen(k.id)}>
             <span className="t">{k.title}</span>
             <span className="m"><bdi className="num ltr">{k.plan_number}</bdi><span>{k.municipality}</span></span>
-            <span className="m"><span className="status-chip">{CASE_STATUS[k.status]}</span><span>{k.open_tasks} משימות פתוחות</span>{k.professional_review_due && <span>בדיקה מקצועית עד {fmtDate(k.professional_review_due)}</span>}</span>
+            <span className="m"><CaseStatusChip status={k.status} /><span>{k.open_tasks} משימות פתוחות</span>{k.professional_review_due && <span>בדיקה מקצועית עד {fmtDate(k.professional_review_due)}</span>}</span>
+            {k.status_changed_at && <span className="m small muted">בסטטוס הזה מאז {fmtDate(k.status_changed_at)}</span>}
           </button>
         ))}
       </div>
@@ -33,7 +67,87 @@ export function CasesView(props: { api: ApiClient; openCaseId: string | null; on
   );
 }
 
-function CaseDetail(props: { api: ApiClient; id: string; onBack: () => void; onOpenPlan: (n: string) => void }) {
+// Quick reasons for closing a case; the member can always write their own.
+const QUICK_REASONS: Partial<Record<CaseStatus, string[]>> = {
+  not_relevant: ['רחוק מהנכס שלי', 'לא משנה דבר שנוגע אליי', 'התוכנית בוטלה או נדחתה', 'תיק כפול'],
+  handled: ['הוגשה התנגדות', 'הטיפול הסתיים אצל בעל המקצוע', 'הוחלט לא להתנגד', 'המועד חלף'],
+  with_professional: ['נשלח לעורך דין', 'נשלח לשמאי', 'נשלח לאדריכל / מהנדס'],
+  monitoring: ['ממתינים לשלב ההפקדה', 'לעקוב אחרי שינויים בתוכנית'],
+};
+
+function CaseStatusPanel(props: { api: ApiClient; id: string; k: any; history: any[]; onSaved: () => void }) {
+  const { api, id, k } = props;
+  const [next, setNext] = useState<CaseStatus | null>(null);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const pick = (s: CaseStatus) => { if (s === k.status) { setNext(null); return; } setNext(s); setReason(''); setErr(null); };
+  const save = async () => {
+    if (!next) return;
+    setBusy(true); setErr(null);
+    try { await api.patch(`/api/cases/${id}`, { status: next, status_reason: reason.trim() || undefined }); setNext(null); setReason(''); props.onSaved(); }
+    catch (e: any) { setErr(e.message); }
+    finally { setBusy(false); }
+  };
+  const groups: [CaseStatusGroup, string][] = [['active', 'בעבודה'], ['monitoring', 'מעקב'], ['closed', 'סגירה']];
+  return (
+    <section className="card" aria-labelledby="c-status">
+      <h2 id="c-status">סטטוס</h2>
+      <p>מצב נוכחי: <CaseStatusChip status={k.status} /> <span className="small muted">מאז {fmtDateTime(k.status_changed_at ?? k.updated_at)}</span></p>
+      {groups.map(([g, label]) => (
+        <div key={g} className="case-st-group" role="group" aria-label={label}>
+          <div className="small muted">{label}</div>
+          <div className="actions">
+            {CASE_STATUSES.filter((s) => CASE_STATUS_INFO[s].group === g).map((s) => (
+              <button key={s} className={`btn case-st-btn case-st-${g}`} aria-pressed={(next ?? k.status) === s} aria-current={k.status === s ? 'true' : undefined}
+                title={CASE_STATUS_INFO[s].hint} onClick={() => pick(s)}>{k.status === s && <span aria-hidden="true">✓</span>}{CASE_STATUS_INFO[s].label}</button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {next && (
+        <div className="case-st-confirm">
+          <p className="small"><strong>{CASE_STATUS_INFO[next].label}:</strong> {CASE_STATUS_INFO[next].hint}.</p>
+          {QUICK_REASONS[next] && (
+            <div className="actions" role="group" aria-label="סיבות נפוצות">
+              {QUICK_REASONS[next]!.map((r) => <button key={r} type="button" className="btn" aria-pressed={reason === r} onClick={() => setReason(r)}>{r}</button>)}
+            </div>
+          )}
+          <div className="field">
+            <label htmlFor="c-st-reason">{next === 'not_relevant' || next === 'handled' ? 'למה? (מומלץ, יופיע בהיסטוריה)' : 'הערה לשינוי (לא חובה)'}</label>
+            <input id="c-st-reason" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+          </div>
+          {err && <div className="err" role="alert">{err}</div>}
+          <div className="actions">
+            <button className="btn primary" onClick={save} disabled={busy}>{busy ? 'שומר…' : `העברה ל"${CASE_STATUS_INFO[next].label}"`}</button>
+            <button className="btn" onClick={() => setNext(null)} disabled={busy}>ביטול</button>
+          </div>
+        </div>
+      )}
+      {(k.status === 'with_professional' || k.professional_review_due) && (
+        <div className="field">
+          <label htmlFor="c-due">מועד לתשובה מבעל המקצוע</label>
+          <input id="c-due" type="date" value={k.professional_review_due ?? ''} onChange={async (e) => { await api.patch(`/api/cases/${id}`, { professional_review_due: e.target.value || null }); props.onSaved(); }} />
+        </div>
+      )}
+      <details className="case-st-history">
+        <summary>היסטוריית סטטוס <bdi className="num">({props.history.length})</bdi></summary>
+        <ul className="timeline">
+          {props.history.map((h) => (
+            <li key={h.id}>
+              <div className="small muted">{fmtDateTime(h.changed_at)}</div>
+              <div>{h.from_status ? <>{caseStatusLabel(h.from_status)} ← </> : null}<strong>{caseStatusLabel(h.to_status)}</strong></div>
+              {h.reason && <div className="small">{h.reason}</div>}
+            </li>
+          ))}
+        </ul>
+      </details>
+      <p className="evidence">המערכת אינה מגישה התנגדות ואינה קובעת עילה משפטית. ההחלטה וההגשה נעשות בבדיקת בעל מקצוע מוסמך.</p>
+    </section>
+  );
+}
+
+function CaseDetail(props: { api: ApiClient; id: string; onBack: () => void; onOpenPlan: (n: string) => void; onChanged: () => void }) {
   const { api, id } = props;
   const [d, setD] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,20 +170,7 @@ function CaseDetail(props: { api: ApiClient; id: string; onBack: () => void; onO
       <h1>{k.title}</h1>
       <p className="muted"><bdi className="num ltr">{k.plan_number}</bdi> · {k.plan_name}</p>
       <div className="cards">
-        <section className="card" aria-labelledby="c-status">
-          <h2 id="c-status">סטטוס</h2>
-          <div className="field">
-            <label htmlFor="c-st">סטטוס התיק</label>
-            <select id="c-st" value={k.status} onChange={async (e) => { await api.patch(`/api/cases/${id}`, { status: e.target.value }); load(); }}>
-              {Object.entries(CASE_STATUS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="c-due">מועד לבדיקה מקצועית</label>
-            <input id="c-due" type="date" value={k.professional_review_due ?? ''} onChange={async (e) => { await api.patch(`/api/cases/${id}`, { professional_review_due: e.target.value || null }); load(); }} />
-          </div>
-          <p className="evidence">המערכת אינה מגישה התנגדות ואינה קובעת עילה משפטית. ההחלטה וההגשה נעשות בבדיקת בעל מקצוע מוסמך.</p>
-        </section>
+        <CaseStatusPanel api={api} id={id} k={k} history={d.status_history ?? []} onSaved={() => { load(); props.onChanged(); }} />
         <section className="card" aria-labelledby="c-tasks">
           <h2 id="c-tasks">משימות</h2>
           <ul className="tasks">

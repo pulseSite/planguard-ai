@@ -8,9 +8,12 @@ const fmtDate = (d: unknown) => {
   return new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'medium' }).format(x);
 };
 
-type Row = Record<string, any>;
+import { caseStatusLabel } from '../lib/caseStatus.ts';
 
-export function renderCaseReport(d: { kase: Row; plan: Row; facts: Row[]; deadlines: Row[]; events: Row[]; tasks: Row[]; notes: Row[] }): string {
+type Row = Record<string, any>;
+const fmtDateTime = (d: unknown) => (d ? new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'medium', timeStyle: 'short' }).format(d instanceof Date ? d : new Date(String(d))) : '—');
+
+export function renderCaseReport(d: { kase: Row; plan: Row; facts: Row[]; deadlines: Row[]; events: Row[]; tasks: Row[]; notes: Row[]; statusHistory?: Row[] }): string {
   const p = d.plan;
   const now = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'long', timeStyle: 'short' }).format(new Date());
   const deadlineRows = d.deadlines.length
@@ -29,7 +32,7 @@ th{background:#F3F6FB}.meta{color:#4a5568;font-size:13px}.warn{background:#fff7e
 bdi{unicode-bidi:isolate;font-variant-numeric:tabular-nums}@media print{body{margin:0}}
 </style></head><body>
 <h1>${esc(d.kase.title)}</h1>
-<div class="meta">הופק ב-${esc(now)} (שעון ישראל) · PlanGuard AI · סטטוס תיק: ${esc(d.kase.status)}</div>
+<div class="meta">הופק ב-${esc(now)} (שעון ישראל) · PlanGuard AI · סטטוס תיק: ${esc(caseStatusLabel(d.kase.status))}</div>
 <p class="warn">מסמך עבודה לבדיקה מקצועית. אינו חוות דעת משפטית או תכנונית ואינו קובע פגיעה. כל מועד ונתון יש לאמת מול הפרסום הרשמי ומסמכי התוכנית.</p>
 <h2>תקציר עובדתי</h2>
 <table><tbody>
@@ -52,8 +55,12 @@ ${d.events.map((e) => `<tr><td>${fmtDate(e.detected_at)}</td><td>${fmtDate(e.sou
 </tbody></table>
 <h2>משימות</h2>
 <ul>${d.tasks.map((t) => `<li>${t.done ? '☑' : '☐'} ${esc(t.title)}${t.due_date ? ` (עד ${fmtDate(t.due_date)})` : ''}</li>`).join('')}</ul>
+<h2>היסטוריית סטטוס</h2>
+<table><thead><tr><th>מועד (שעון ישראל)</th><th>מ-</th><th>אל</th><th>סיבה</th></tr></thead><tbody>
+${(d.statusHistory ?? []).map((h) => `<tr><td>${fmtDateTime(h.changed_at)}</td><td>${h.from_status ? esc(caseStatusLabel(h.from_status)) : '—'}</td><td>${esc(caseStatusLabel(h.to_status))}</td><td>${esc(h.reason) || '—'}</td></tr>`).join('') || '<tr><td colspan="4">לא נרשמו שינויי סטטוס.</td></tr>'}
+</tbody></table>
 <h2>הערות ותיעוד</h2>
-${d.notes.map((n) => `<p><strong>${fmtDate(n.created_at)} · ${esc(n.kind)}</strong><br>${esc(n.body).replace(/\n/g, '<br>')}</p>`).join('') || '<p>אין הערות.</p>'}
+${d.notes.map((n) => `<p><strong>${fmtDate(n.created_at)} · ${esc(({ note: 'הערה', call: 'שיחה', meeting: 'פגישה', draft_letter: 'טיוטת מכתב' } as Record<string, string>)[n.kind] ?? n.kind)}</strong><br>${esc(n.body).replace(/\n/g, '<br>')}</p>`).join('') || '<p>אין הערות.</p>'}
 <h2>מקורות</h2>
 <p>${esc(p.attribution)} — ${esc(p.source_name)}. רישיון: ${esc(p.license)}.</p>
 </body></html>`;
