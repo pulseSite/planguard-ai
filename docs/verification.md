@@ -27,6 +27,14 @@ Area is computed by PostGIS from the stored EPSG:2039 geometry, which confirms t
 - Full national backfill (20.12.2026, ~43 min): 38,542 plans stored (38,548 source features; 6 multi-part features merged), 0 errors, 0 plans without geometry, 7 districts.
 - Daily-style run right after (`xplan:2026-12-20:schedule`): 469 plans updated since 15.12 checked, 469 unchanged, 0 events, 0 duplicates.
 
+## Early warning, context, renewal, digest, calendar, objections (21.12.2026)
+- Real scan since 01.11.2026 into a fresh local DB: 3,453 plans; 464 `deposit_approaching` (status "במילוי תנאים להפקדה") and 121 `objections_stage` events, matching the plans in those states.
+- Context layers (9 public PlanningPublic layers) queried live for a Tel Aviv boundary: conservation 14, national infrastructure 4, TAMA 35 texture, rail within 100 m, tree canopy 1,852, 0 layer errors.
+- data.gov.il urban renewal table (resource `f65a0daf-…`): 991 complexes stored; 389 "upcoming" (initial or statutory planning), 195 of them linked to a plan in the 3,453-plan sample. Matching uses a stored `plan_key` column (spaces removed) so it is indexed under RLS: 27 s → 70 ms.
+- The planning portal (mavat) requires reCAPTCHA on its data calls; filed objections are therefore not read. The UI says so and links to the plan's page.
+- `npm test -w server` — 96 tests (21 new: events, legal, timeline, ICS folding/escaping, renewal parsing, context layer errors, objection package, case objections RLS, calendar, digest, renewal API).
+- `npm run e2e -w web` — 30 runs at 1440/768/390, including digest and renewal screens; axe: 0 serious/critical (a small mavat link in the renewal table was enlarged to pass target-size).
+
 ## Not yet verified
 - Base map tiles (OpenFreeMap) were blocked in the build sandbox; screenshots show the plans-only fallback. Real browsers load the tiles directly.
 - Buildings/addresses layer (GovMap/מפ"י) not connected → no nearby-building results yet (shown explicitly in the UI).

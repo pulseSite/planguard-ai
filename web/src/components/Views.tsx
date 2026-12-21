@@ -4,6 +4,7 @@ import type { Auth } from '../lib/auth';
 import { EVENT_LABELS, fmtDate, fmtDateTime, fmtNum, fmtRelative } from '../lib/format';
 import { CASE_STATUSES, CASE_STATUS_INFO, caseStatusLabel, type CaseStatus, type CaseStatusGroup } from '../lib/caseStatus';
 import { CaseStatusChip, groupOf } from './CaseStatusChip';
+import { CaseObjections, PlanTimeline, openHtmlDoc } from './Extras';
 
 // ───────────────────────────── Cases ─────────────────────────────
 const GROUPS: { id: CaseStatusGroup | 'all'; label: string; empty: string }[] = [
@@ -29,7 +30,12 @@ export function CasesView(props: { api: ApiClient; openCaseId: string | null; on
   const statusesInGroup = CASE_STATUSES.filter((s) => group === 'all' || CASE_STATUS_INFO[s].group === group);
   return (
     <main className="view">
-      <h1>תיקי פעולה</h1>
+      <div className="actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <h1>תיקי פעולה</h1>
+        <button className="btn" onClick={() => api.download('/api/calendar.ics', 'planguard-dates.ics', 'GET').catch((e) => setError(e.message))}
+          title="קובץ יומן עם מועדי ההתנגדות, מועדי בעלי מקצוע ומשימות בתיקים הפתוחים">ייצוא מועדים ליומן</button>
+      </div>
+      <p className="small muted" style={{ marginTop: 0 }}>קובץ היומן נפתח ביומן גוגל, אאוטלוק ואייפון. מועד שלא אומת מסומן "דרוש אימות" בכותרת.</p>
       {error && <div className="err" role="alert">{error}</div>}
       {items === null && !error && <div role="status">{[0, 1, 2].map((i) => <div key={i} className="skeleton" />)}</div>}
       {items && (
@@ -154,6 +160,8 @@ function CaseDetail(props: { api: ApiClient; id: string; onBack: () => void; onO
   const [task, setTask] = useState('');
   const [note, setNote] = useState('');
   const [kind, setKind] = useState('note');
+  const [tlKey, setTlKey] = useState(0);
+  const [docErr, setDocErr] = useState<string | null>(null);
   const load = () => api.get(`/api/cases/${id}`).then(setD).catch((e) => setError(e.message));
   useEffect(() => { load(); }, [id]);
 
@@ -165,10 +173,13 @@ function CaseDetail(props: { api: ApiClient; id: string; onBack: () => void; onO
       <div className="actions" style={{ marginBottom: 12 }}>
         <button className="btn" onClick={props.onBack}>→ כל התיקים</button>
         <button className="btn" onClick={() => props.onOpenPlan(k.plan_number)}>כרטיס התוכנית</button>
-        <button className="btn primary" onClick={() => api.download(`/api/cases/${id}/export`, `planguard-${k.plan_number.replace(/[^\w-]+/g, '_')}.html`)}>ייצוא דוח (HTML להדפסה ל-PDF)</button>
+        <button className="btn primary" onClick={() => openHtmlDoc(api, `/api/cases/${id}/objection-package`, setDocErr)}>חבילת התנגדות (PDF)</button>
+        <button className="btn" onClick={() => api.download(`/api/cases/${id}/export`, `planguard-${k.plan_number.replace(/[^\w-]+/g, '_')}.html`)}>ייצוא דוח (HTML להדפסה ל-PDF)</button>
       </div>
+      {docErr && <div className="err" role="alert">{docErr}</div>}
       <h1>{k.title}</h1>
       <p className="muted"><bdi className="num ltr">{k.plan_number}</bdi> · {k.plan_name}</p>
+      <p className="small muted">חבילת ההתנגדות: מועד, לאן מגישים, רשימת תיוג לפי דף השירות הרשמי, וטיוטת קובץ נימוקים מתוך הנקודות שיש להן ראיות. אתם מגישים בעצמכם; המערכת לא מגישה.</p>
       <div className="cards">
         <CaseStatusPanel api={api} id={id} k={k} history={d.status_history ?? []} onSaved={() => { load(); props.onChanged(); }} />
         <section className="card" aria-labelledby="c-tasks">
@@ -183,6 +194,10 @@ function CaseDetail(props: { api: ApiClient; id: string; onBack: () => void; onO
             <input id="c-newtask" className="field" style={{ flex: 1, marginBottom: 0, border: '1px solid var(--border)', background: 'var(--bg)', borderRadius: 6, padding: '8px 10px' }} value={task} onChange={(e) => setTask(e.target.value)} placeholder="משימה חדשה" />
             <button className="btn" type="submit">הוספה</button>
           </form>
+        </section>
+        <CaseObjections api={api} caseId={id} items={d.objections ?? []} portalUrl={k.official_url} onChanged={() => { load(); setTlKey((n) => n + 1); }} />
+        <section className="card" style={{ gridColumn: '1 / -1' }}>
+          <PlanTimeline api={api} planNumber={k.plan_number} reloadKey={tlKey} />
         </section>
         <section className="card" aria-labelledby="c-notes" style={{ gridColumn: '1 / -1' }}>
           <h2 id="c-notes">הערות, שיחות ופגישות</h2>

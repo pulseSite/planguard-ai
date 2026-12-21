@@ -182,6 +182,67 @@ describe('plan documents and AI analysis', () => {
 });
 
 
+describe('early warning, timeline, objections, digest, calendar and renewal', () => {
+  let caseId = '';
+  beforeAll(async () => {
+    caseId = (await call('GET', '/api/cases', tA)).json().items[0].id;
+    const pid = (await sql<{ id: number }>("select id from plans where plan_number = 'FIXTURE-001'"))[0]!.id;
+    await sql("insert into objection_deadlines (plan_id, deadline, source_field, verification_state) values ($1, (now() at time zone 'Asia/Jerusalem')::date + 10, 'objection_deadline', 'needs_verification')", [pid]);
+    await sql(`insert into renewal_complexes (complex_no, city, name, status, plan_number, source_url, fetched_at, is_fixture)
+               values (999001, 'עיר בדיקה', 'מתחם בדיקה (fixture)', 'תכנון סטטוטורי', 'FIXTURE-001', 'https://data.gov.il/dataset/urban_renewal', now(), true)`);
+  });
+  it('members record objections without personal details; other workspaces cannot see or add them', async () => {
+    expect((await call('POST', `/api/cases/${caseId}/objections`, tB, { filed_by: 'other', filer_label: 'ועד שכונה' })).status).toBe(404);
+    expect((await call('POST', `/api/cases/${caseId}/objections`, tA, { filed_by: 'other', source_url: 'http://x' })).status).toBe(400);
+    const us = await call('POST', `/api/cases/${caseId}/objections`, tA, { filed_by: 'us', filer_label: 'שם שלא נשמר', filed_on: '2026-12-15' });
+    expect(us.status).toBe(200);
+    expect(us.json().filer_label).toBeNull();
+    const other = await call('POST', `/api/cases/${caseId}/objections`, tA, { filed_by: 'other', filer_label: 'ועד שכונה', note: 'לפי עמוד התוכנית' });
+    expect(other.status).toBe(200);
+    const o = (await call('GET', `/api/plans/FIXTURE-001/objections`, tA)).json();
+    expect(o.recorded).toHaveLength(2);
+    expect(o.portal_url).toMatch(/^https:\/\/mavat/);
+    expect((await call('GET', `/api/plans/FIXTURE-001/objections`, tB)).json().recorded).toHaveLength(0);
+    expect((await call('DELETE', `/api/cases/${caseId}/objections/${other.json().id}`, tB)).status).toBe(404);
+    expect((await call('DELETE', `/api/cases/${caseId}/objections/${other.json().id}`, tA)).status).toBe(200);
+  });
+  it('timeline lists the unverified deadline and the recorded objection', async () => {
+    const t = (await call('GET', '/api/plans/FIXTURE-001/timeline', tA)).json();
+    expect(t.case_id).toBe(caseId);
+    expect(t.steps.some((s: any) => s.kind === 'objection')).toBe(true);
+    expect(t.steps.every((s: any) => s.verification !== 'verified')).toBe(true);
+  });
+  it('objection package is a draft for members only', async () => {
+    const r = await call('GET', `/api/cases/${caseId}/objection-package`, tA);
+    expect(r.status).toBe(200);
+    expect(r.body).toContain('dir="rtl"');
+    expect(r.body).toContain('FIXTURE-001');
+    expect((await call('GET', `/api/cases/${caseId}/objection-package`, tB)).status).toBe(404);
+  });
+  it('calendar file holds the open case deadline marked as needing verification', async () => {
+    const r = await call('GET', '/api/calendar.ics', tA);
+    expect(r.status).toBe(200);
+    expect(r.body).toContain('BEGIN:VCALENDAR');
+    expect(r.body).toContain('(דרוש אימות)');
+    expect((await call('GET', '/api/calendar.ics', tB)).body).not.toContain('BEGIN:VEVENT');
+  });
+  it('digest answers even when nothing is new, and lists deadlines of open cases', async () => {
+    const d = (await call('GET', '/api/digest', tA)).json();
+    expect(typeof d.total).toBe('number');
+    expect(Array.isArray(d.sources)).toBe(true);
+    expect(d.deadlines_soon.length).toBeGreaterThanOrEqual(1);
+    expect((await call('GET', '/api/digest', tB)).json().deadlines_soon).toHaveLength(0);
+  });
+  it('renewal complexes are listed with their linked plan and are read-only for members', async () => {
+    const r = (await call('GET', '/api/renewal?upcoming=1', tA)).json();
+    const x = r.items.find((i: any) => i.complex_no === 999001);
+    expect(x.upcoming).toBe(true);
+    expect(x.is_fixture).toBe(true);
+    expect(x.linked_plan).toBeTruthy();
+    expect(r.cities.some((c: any) => c.v === 'עיר בדיקה')).toBe(true);
+  });
+});
+
 describe('relay in Israel for local committees', () => {
   const relay = { authorization: `Bearer ${'r'.repeat(40)}` };
   const page = `<h2>פרסומי בקשה</h2><table><tbody><tr><td>20231354</td><td>08/12/2026</td><td>פרסומי הקלה ושימוש חורג</td><td>פרסומים</td>

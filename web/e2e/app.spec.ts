@@ -92,7 +92,7 @@ test('source health shows real runs', async ({ page }) => {
   await signIn(page);
   await page.getByRole('button', { name: /סריקה/ }).first().click();
   await expect(page.getByRole('heading', { name: 'סטטוס מקורות' })).toBeVisible();
-  await expect(page.getByText('XPLAN — קווים כחולים, תכניות מקוונות')).toBeVisible();
+  await expect(page.getByText('מאגר התוכניות של מנהל התכנון (קווים כחולים)').first()).toBeVisible();
   await shot(page, 'sources');
 });
 
@@ -112,4 +112,23 @@ test('accessibility scan (axe, WCAG 2.2 AA tags) has no serious violations', asy
   const serious = res.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
   if (serious.length) console.log(JSON.stringify(serious.map((v) => ({ id: v.id, nodes: v.nodes.slice(0, 3).map((n) => n.target) })), null, 1));
   expect(serious).toEqual([]);
+});
+
+test('digest and renewal complexes show their sources and pass axe', async ({ page }) => {
+  await signIn(page);
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog', { name: 'פלטת פקודות' }).getByLabel('חיפוש תוכנית או פקודה').fill('תקציר');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'תקציר', exact: true })).toBeVisible();
+  await expect(page.getByText(/^מקורות:/)).toBeVisible();
+  await shot(page, 'digest');
+  const axe = async () => (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+  expect(await axe()).toEqual([]);
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog', { name: 'פלטת פקודות' }).getByLabel('חיפוש תוכנית או פקודה').fill('התחדשות');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'מתחמי התחדשות עירונית מוכרזים' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /משרד הבינוי והשיכון/ })).toHaveAttribute('href', /^https:\/\/data\.gov\.il\//);
+  await shot(page, 'renewal');
+  expect(await axe()).toEqual([]);
 });

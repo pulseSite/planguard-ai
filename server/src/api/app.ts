@@ -4,6 +4,8 @@ import cors from '@fastify/cors';
 import { z } from 'zod';
 import type pg from 'pg';
 import { withUser, withService } from '../lib/db.ts';
+import { HttpError, asUser, workspaceOf } from './common.ts';
+import { registerExtras } from './extras.ts';
 import { config } from '../lib/config.ts';
 import { requireRelay, requireScheduler, requireUser } from './auth.ts';
 import { readFile } from 'node:fs/promises';
@@ -15,27 +17,12 @@ import { ACTIVE_CASE_STATUSES, CASE_STATUSES } from '../lib/caseStatus.ts';
 import { renderPlanReport } from './planReport.ts';
 import { syncLocalNotices, planLocalJobs, ingestRelayedHtml, LOCAL_DELAY_MS, MAX_SITE_ID } from '../worker/localNotices.ts';
 import { SourceUnavailableError } from '../sources/xplan.ts';
+import { syncRenewal } from '../worker/renewal.ts';
 import { LAW_DISCLAIMER_HE } from '../ai/legal.ts';
 import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, evidenceHash, monthlyBudgetUsd, AI_MODEL } from '../ai/objections.ts';
 
 const DEFAULT_BANDS = [50, 100, 200, 500];
 const MAX_PDF_BYTES = 30 * 1024 * 1024; // the model reads PDFs up to 32 MB per request
-
-class HttpError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
-}
-
-async function workspaceOf(c: pg.PoolClient): Promise<string> {
-  const r = await c.query<{ workspace_id: string }>(
-    'select workspace_id from memberships where user_id = auth.uid() and active order by created_at limit 1');
-  if (!r.rows[0]) throw new HttpError(403, 'המשתמש אינו מורשה למערכת');
-  return r.rows[0].workspace_id;
-}
-
-const asUser = <T>(req: FastifyRequest, fn: (c: pg.PoolClient) => Promise<T>) => withUser(req.user!.id, async (c) => {
-  await workspaceOf(c); // every member route requires an active membership
-  return fn(c);
-});
 
 /** Relevance date: plans officially published on/after it (objection period may still be open). Unset = everything. */
 const relevantFrom = (): string | undefined => {
@@ -45,11 +32,11 @@ const relevantFrom = (): string | undefined => {
 // Published = made public since the window start (newspaper/gazette), or an early section 77/78 notice updated since then.
 const publishedSql = (alias = 'p') => {
   const d = relevantFrom();
-  return d ? `(${alias}.last_publication_date >= '${d}'::date or (${alias}.status like '%77/78%' and ${alias}.source_updated_at >= '${d}'::date))` : 'true';
+  return d ? `(${alias}.last_publication_date >= '${d}'::date or ((${alias}.status like '%77/78%' or ${alias}.status = 'במילוי תנאים להפקדה') and ${alias}.source_updated_at >= '${d}'::date))` : 'true';
 };
 // Actionable = what the site shows: plans still open for objection (in deposit, deadline not passed) or an early
-// 77/78 notice (plan in preparation). Plans that can no longer be objected to are not shown (user decision 2026-12-20).
-const ACTIONABLE = (alias = 'p') => `(${alias}.status like '%77/78%' or (${alias}.status like '%הפקדה%' and (
+// 77/78 notice (plan in preparation), or a plan the committee decided to deposit (במילוי תנאים להפקדה). Plans that can no longer be objected to are not shown (user decision 2026-12-20).
+const ACTIONABLE = (alias = 'p') => `(${alias}.status like '%77/78%' or ${alias}.status = 'במילוי תנאים להפקדה' or (${alias}.status like '%הפקדה%' and (
     -- deadline from the source still ahead, or (no source deadline) the 60-day estimate not passed by more than a week
     exists (select 1 from objection_deadlines od where od.plan_id = ${alias}.id and od.deadline >= (now() at time zone 'Asia/Jerusalem')::date)
     or (not exists (select 1 from objection_deadlines od where od.plan_id = ${alias}.id and od.deadline is not null)
@@ -95,7 +82,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info', redact: ['req.headers.authorization'] } });
   // Plan documents are uploaded as raw PDF bytes (no multipart): the route checks the PDF signature itself.
   app.addContentTypeParser('application/pdf', { parseAs: 'buffer', bodyLimit: MAX_PDF_BYTES }, (_req, body, done) => done(null, body));
-  await app.register(cors, { origin: config.allowedOrigins(), credentials: false, methods: ['GET', 'POST', 'PATCH'] });
+  await app.register(cors, { origin: config.allowedOrigins(), credentials: false, methods: ['GET', 'POST', 'PATCH', 'DELETE'] });
 
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof HttpError) return reply.code(err.status).send({ error: err.message });
@@ -116,6 +103,8 @@ export async function buildApp(): Promise<FastifyInstance> {
       return { user: { id: req.user!.id, email: req.user!.email }, workspaces: m.rows };
     }));
 
+    registerExtras(r, { relevantSql });
+
     r.get('/api/stats', (req) => asUser(req, async (c) => {
       const s = await c.query(`
         select
@@ -124,6 +113,7 @@ export async function buildApp(): Promise<FastifyInstance> {
           (select count(distinct plan_id) from objection_deadlines where deadline >= (now() at time zone 'Asia/Jerusalem')::date)::int as open_deadlines,
           (select count(distinct plan_id) from objection_deadlines where deadline >= (now() at time zone 'Asia/Jerusalem')::date and verification_state = 'verified')::int as open_deadlines_verified,
           (select count(*) from plans p where p.status = 'הפקדה להתנגדויות/השגות' and ${relevantSql('p')})::int as in_deposit,
+          (select count(*) from plans p where p.status = 'במילוי תנאים להפקדה' and ${relevantSql('p')})::int as approaching_deposit,
           (select count(*) from plans p where ${relevantSql('p')})::int as plans_relevant,
           (select count(*) from cases where status = any($1::text[]))::int as active_cases,
           (select count(*) from plans)::int as plans_total,
@@ -516,13 +506,14 @@ export async function buildApp(): Promise<FastifyInstance> {
       if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new HttpError(404, 'תיק לא נמצא');
       const k = await c.query('select k.*, p.plan_number, p.name as plan_name, p.official_url from cases k join plans p on p.id = k.plan_id where k.id = $1', [req.params.id]);
       if (!k.rows[0]) throw new HttpError(404, 'תיק לא נמצא');
-      const [tasks, notes, contacts, history] = await Promise.all([
+      const [tasks, notes, contacts, history, objections] = await Promise.all([
         c.query('select * from case_tasks where case_id = $1 order by created_at', [req.params.id]),
         c.query('select * from case_notes where case_id = $1 order by created_at desc', [req.params.id]),
         c.query('select * from case_contacts where case_id = $1 order by created_at', [req.params.id]),
         c.query('select id, from_status, to_status, reason, changed_at from case_status_changes where case_id = $1 order by changed_at desc, id', [req.params.id]),
+        c.query('select id, filed_by, filer_label, filed_on, source_url, note, created_at from case_objections where case_id = $1 order by coalesce(filed_on, created_at::date) desc', [req.params.id]),
       ]);
-      return { case: k.rows[0], tasks: tasks.rows, notes: notes.rows, contacts: contacts.rows, status_history: history.rows };
+      return { case: k.rows[0], tasks: tasks.rows, notes: notes.rows, contacts: contacts.rows, status_history: history.rows, objections: objections.rows };
     }));
 
     r.patch<{ Params: { id: string } }>('/api/cases/:id', (req) => asUser(req, async (c) => {
@@ -624,6 +615,8 @@ export async function buildApp(): Promise<FastifyInstance> {
         const d = new Date(`${israelDate()}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - 3);
         await syncPlanFeatures({ since: d.toISOString().slice(0, 10), relevantFrom: relevantFrom(), log: (m) => app.log.info(m) });
         await analyzePendingPlans({ relevantFrom: relevantFrom(), limit: 60, log: (m) => app.log.info(m) });
+        // Declared urban renewal complexes: a small open table, read once a week.
+        await syncRenewal({ log: (m) => app.log.info(m) });
         // Local committees' own notices (הקלה, שימוש חורג, deposits): last two weeks, slowly, one committee at a time.
         const f = new Date(`${israelDate()}T12:00:00Z`); f.setUTCDate(f.getUTCDate() - 14);
         if (relayEnabled()) app.log.info('local notices: read by the relay in Israel (06:40)');
