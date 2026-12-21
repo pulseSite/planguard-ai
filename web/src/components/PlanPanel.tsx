@@ -5,6 +5,7 @@ import type { ApiClient } from '../lib/api';
 import { EVENT_LABELS, SIG_LABELS, STATE_LABELS, daysUntil, fmtDate, fmtDateTime, fmtNum, todayIsrael } from '../lib/format';
 import { IconClose, IconExternal, IconFile } from './icons';
 import { CaseStatusChip } from './CaseStatusChip';
+import { PlanContext, PlanObjections, PlanTimeline } from './Extras';
 
 const DATE_LABELS: Record<string, string> = {
   received: 'קבלת תוכנית', threshold: 'עמידה בתנאי סף', deposit_discussion: 'דיון בהפקדה',
@@ -76,6 +77,12 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
             {p.is_fixture && <span className="fixture-tag">נתון בדיקה (fixture)</span>}
           </div>
         )}
+        {p?.status === 'במילוי תנאים להפקדה' && (
+          <div className="verify" role="note" style={{ marginTop: 8 }}>
+            <strong>התראה מוקדמת: בדרך להפקדה.</strong> לפי המקור הוחלט להפקיד את התוכנית, והיא במילוי תנאים להפקדה. עוד אין מועד להתנגדות; הוא יתחיל עם פרסום ההפקדה.
+            <div className="evidence">מקור: שלב התוכנית במאגר התוכניות של מנהל התכנון</div>
+          </div>
+        )}
       </div>
 
       {error && <section><div className="err" role="alert">{error}</div></section>}
@@ -99,6 +106,10 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
             <div className="gap-box">לא פורסם מועד התנגדות במקור. אין להסיק מכך שאין מועד או שהוא חלף.</div>
           )}
         </section>
+
+        <PlanTimeline api={api} planNumber={planNumber} />
+
+        <PlanObjections api={api} planNumber={planNumber} />
 
         <section aria-labelledby="pp-what">
           <h3 id="pp-what">מה השתנה</h3>
@@ -161,6 +172,8 @@ export function PlanPanel(props: { api: ApiClient; planNumber: string; onClose: 
               </>
             )}
         </section>
+
+        <PlanContext api={api} planNumber={planNumber} />
 
         <section aria-labelledby="pp-facts">
           <h3 id="pp-facts">מצב מאושר / מוצע (נתוני המקור)</h3>

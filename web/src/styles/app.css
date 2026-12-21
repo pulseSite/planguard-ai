@@ -193,3 +193,22 @@ table.data th { color: var(--text-2); font-weight: 600; }
 .case-st-confirm { margin-top: 12px; padding: 12px; border: 1px solid var(--accent); border-radius: var(--radius-m); background: var(--surface-2); }
 .case-st-history { margin-top: 12px; }
 .case-st-history summary { cursor: pointer; }
+
+/* Timeline (plan + case): dated steps with their source and verification state */
+.tl { list-style: none; margin: 0; padding: 0; border-inline-start: 2px solid var(--border); }
+.tl li { position: relative; display: grid; grid-template-columns: 92px 1fr; gap: 8px; padding: 6px 12px 6px 0; padding-inline-start: 14px; }
+.tl li::before { content: ''; position: absolute; inset-inline-start: -7px; top: 12px; width: 10px; height: 10px; border-radius: 50%; background: var(--surface); border: 2px solid var(--text-2); }
+.tl li.tl-event::before { border-color: var(--blue); }
+.tl li.tl-local_notice::before { border-color: var(--violet); }
+.tl li.tl-case::before, .tl li.tl-objection::before { border-color: var(--accent); background: var(--accent); }
+.tl li.tl-expected::before { border-style: dashed; }
+.tl li.tl-future .tl-date { color: var(--amber); font-weight: 600; }
+.tl-date { font-size: 13px; color: var(--text-2); }
+.tl-ver { font-size: 12px; padding: 0 6px; border-radius: 10px; border: 1px solid var(--border); color: var(--text-2); white-space: nowrap; }
+.tl-ver-needs_verification, .tl-ver-gap { color: var(--amber); border-color: var(--amber); }
+.tl-ver-verified { color: var(--green); border-color: var(--green); }
+.btn.wrap { height: auto; min-height: 40px; padding: 6px 12px; flex-wrap: wrap; text-align: start; white-space: normal; line-height: 1.5; }
+a.tap { display: inline-flex; align-items: center; min-height: 28px; padding: 2px 4px; }
+.btn.small { height: 28px; min-width: 0; padding: 0 8px; font-size: 13px; }
+.kv-list { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px 16px; }
+@media (max-width: 600px) { .tl li { grid-template-columns: 1fr; gap: 2px; } }

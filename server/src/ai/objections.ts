@@ -246,7 +246,7 @@ export async function analyzePendingPlans(opts: { relevantFrom?: string; limit?:
   const rows = await withService((c) => c.query<{ id: number }>(
     `select p.id from plans p
       where p.source_id = 'xplan' and p.features_checked_at is not null
-        and ($1::date is null or (p.last_publication_date >= $1::date or (p.status like '%77/78%' and p.source_updated_at >= $1::date)))
+        and ($1::date is null or (p.last_publication_date >= $1::date or ((p.status like '%77/78%' or p.status = 'במילוי תנאים להפקדה') and p.source_updated_at >= $1::date)))
         and (p.status like '%הפקדה%' or p.status like '%77/78%') -- auto-analysis only where action is still possible; others on demand
         and not exists (select 1 from plan_ai_analyses a where a.plan_id = p.id and a.status = 'failed' and a.created_at > now() - interval '1 day')
       order by (p.last_publication_date + 60 < (now() at time zone 'Asia/Jerusalem')::date) nulls first, p.last_publication_date asc nulls first

@@ -84,6 +84,8 @@ export const PROVISIONS: LegalProvision[] = [
     requirement_he: 'התנגדות מוגשת תוך חודשיים מפרסום ההודעה על ההפקדה. מוסד התכנון רשאי לקבוע תקופה ארוכה יותר, עד שלושה חודשים. המועד נספר מהפרסום המאוחר מבין הפרסומים בעיתון.' },
   { slug: 'deposit-publication', source: 'planning', section: 'סעיף 89', anchor: 'סעיף_89', title: 'פרסום ההודעה על ההפקדה',
     requirement_he: 'הודעה על הפקדה מתפרסמת ברשומות ובעיתון, תוך 15 ימים מההחלטה על ההפקדה או ממילוי תנאי ההפקדה (המאוחר מביניהם). היא מתפרסמת גם במשרדי הרשויות המקומיות שבתחום התוכנית ועל לוחות המודעות בשכונות הנוגעות בדבר.' },
+  { slug: 'deposit-approaching', source: 'planning', section: 'סעיף 89', anchor: 'סעיף_89', title: 'בדרך להפקדה: אחרי ההחלטה ולפני הפרסום',
+    requirement_he: 'אחרי שמוסד התכנון החליט להפקיד תוכנית, ההודעה על ההפקדה מתפרסמת בתוך 15 ימים מההחלטה או ממילוי התנאים להפקדה, המאוחר מביניהם. רק מהפרסום נספרת תקופת ההתנגדות.' },
   { slug: 'who-may-object', source: 'planning', section: 'סעיפים 100 ו־103', anchor: 'סעיף_100', title: 'מי רשאי להתנגד ולאן מגישים',
     requirement_he: 'כל מעוניין בקרקע, בבניין או בכל פרט תכנוני אחר שרואה עצמו נפגע רשאי להתנגד. רשאים גם ועדה מקומית ורשות מקומית שהתוכנית בתחומן או גובלת בהן, וגופים ציבוריים שאושרו בצו. תוכנית בסמכות מחוזית: מגישים לוועדה המחוזית ועותק לוועדה המקומית; תוכנית בסמכות מקומית: לוועדה המקומית ועותק לוועדה המחוזית.' },
   { slug: 'hearing-after-change', source: 'planning', section: 'סעיף 106(ב)', anchor: 'סעיף_106', title: 'זכות להישמע כשקבלת התנגדות משנה את התוכנית',
@@ -172,7 +174,9 @@ export function addMonths(iso: string, months: number): string {
 const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 const heDate = (iso: string) => { const [y, m, d] = iso.split('-'); return `${Number(d)}.${Number(m)}.${y}`; };
 const isApproved = (c: Ctx) => /אושרה|פרסום אישור|מתן תוקף|בתוקף/.test(`${c.stage} ${c.status}`);
-const isDeposited = (c: Ctx) => !isApproved(c) && (/הפקדה/.test(c.status) || /פרסום הפקדה/.test(c.stage) || !!c.dates.objection_deadline);
+// "במילוי תנאים להפקדה" (decided to deposit, conditions pending) is not yet deposited: no objection period runs.
+const isApproaching = (c: Ctx) => /במילוי תנאים להפקדה/.test(c.status);
+const isDeposited = (c: Ctx) => !isApproved(c) && !isApproaching(c) && (/הפקדה/.test(c.status) || /פרסום הפקדה/.test(c.stage) || !!c.dates.objection_deadline);
 const isEarly = (c: Ctx) => /77\/78|77 ו-?78/.test(c.status);
 const isNationalHousing = (c: Ctx) => /ותמ"?ל|תמ"?ל|ות"?ל/.test(`${c.kind} ${c.committee}`);
 
@@ -226,6 +230,10 @@ const CHECKS: Record<string, Check> = {
   'hearing-after-change': (c) => (isDeposited(c) || /התנגדויות|דיון/.test(c.stage) ? { status: 'info', evidence_refs: ids('F:status', c.has('F:stage') && 'F:stage'),
     finding_he: 'התוכנית בשלב שבו מוסד התכנון עשוי לשנות אותה בעקבות התנגדויות.',
     recommendation_he: 'לעקוב אחרי החלטת הוועדה בהתנגדויות. אם התוכנית שונתה בעקבות התנגדות של אחרים באופן שעשוי להשפיע עליכם, לבקש בכתב להישמע לפני ההכרעה.' } : null),
+
+  'deposit-approaching': (c) => (isApproaching(c) ? { status: 'info', evidence_refs: ids('F:status', c.has('F:stage') && 'F:stage', c.dates.deposit_discussion && 'D:deposit_discussion'),
+    finding_he: `לפי המקור הוחלט להפקיד את התוכנית והיא במילוי תנאים להפקדה${c.dates.deposit_discussion ? ` (דיון בהפקדה: ${heDate(c.dates.deposit_discussion)})` : ''}. היא עדיין לא הופקדה, ולכן עוד לא רץ מועד להתנגדות.`,
+    recommendation_he: 'זה הזמן להכין טיעונים ולהוריד את מסמכי התוכנית. ההודעה על ההפקדה מתפרסמת בתוך 15 ימים ממילוי התנאים, ומאז נספרים חודשיים להתנגדות. כדאי לעקוב כל יום.' } : null),
 
   'early-notice-77-78': (c) => (isEarly(c) ? { status: 'info', evidence_refs: ids('F:status'),
     finding_he: 'בסטטוס מופיעה הודעה לפי סעיפים 77–78: התוכנית בהכנה וטרם הופקדה.',
