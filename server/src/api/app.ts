@@ -14,6 +14,7 @@ import { renderCaseReport } from './report.ts';
 import { renderPlanReport } from './planReport.ts';
 import { syncLocalNotices, planLocalJobs, ingestRelayedHtml, LOCAL_DELAY_MS, MAX_SITE_ID } from '../worker/localNotices.ts';
 import { SourceUnavailableError } from '../sources/xplan.ts';
+import { LAW_DISCLAIMER_HE } from '../ai/legal.ts';
 import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, evidenceHash, monthlyBudgetUsd, AI_MODEL } from '../ai/objections.ts';
 
 const DEFAULT_BANDS = [50, 100, 200, 500];
@@ -232,6 +233,8 @@ export async function buildApp(): Promise<FastifyInstance> {
         budget: { monthly_usd: monthlyBudgetUsd(), spent_usd: Number(spent.rows[0]?.s ?? 0) },
         analysis: latest, stale: latest ? latest.input_hash !== evidenceHash(evidence) : null,
         evidence: evidence.map((e) => ({ id: e.id, label: e.label, value: e.value, source: e.source })),
+        // Check against planning law, from the plan's own data. Works without the model; never legal advice.
+        legal: { disclaimer: LAW_DISCLAIMER_HE, checked_at: new Date().toISOString(), results: built?.legal ?? [] },
       };
     }));
 
@@ -264,7 +267,7 @@ export async function buildApp(): Promise<FastifyInstance> {
         const built = await buildEvidence(c, plan.id);
         await c.query("insert into audit_events (workspace_id, actor, action, object_ref) select workspace_id, auth.uid(), 'plan.report', $1 from memberships where user_id = auth.uid() limit 1", [`plan:${plan.plan_number}`]);
         return { plan, version: version.rows[0], deadlines: deadlines.rows, landuse: landuse.rows, entities: entities.rows, analysis: analysis.rows[0] ?? null,
-                 documents: documents.rows, notices: notices.rows, events: events.rows, evidence: built?.evidence ?? [] };
+                 documents: documents.rows, notices: notices.rows, events: events.rows, evidence: built?.evidence ?? [], legal: built?.legal ?? [] };
       });
       const ids = out.documents.map((x: any) => Number(x.id));
       const names = ids.length ? (await withService((c) => c.query<{ document_id: number; file_name: string }>(
@@ -275,7 +278,7 @@ export async function buildApp(): Promise<FastifyInstance> {
         featuresCheckedAt: out.plan.features_checked_at, analysis: out.analysis,
         evidence: out.evidence.map((e) => ({ id: e.id, label: e.label, source: e.source })),
         documents: out.documents.map((x: any) => ({ ...x, file_name: nameById.get(Number(x.id)) })), notices: out.notices, events: out.events,
-        today: israelDate(new Date()),
+        today: israelDate(new Date()), legal: out.legal,
       });
       return reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-store').send(html);
     });

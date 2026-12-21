@@ -11,7 +11,7 @@ const point = (refs: string[], concern = 'ייתכן שינוי') => ({
 });
 
 test('points must cite evidence we gave; unknown ids are dropped', () => {
-  const a: Analysis = { summary: 's', gaps: [], points: [point(['F:objectives', 'X:9']), point(['X:1']), point([])] };
+  const a: Analysis = { summary: 's', gaps: [], legal_findings: [], points: [point(['F:objectives', 'X:9']), point(['X:1']), point([])] };
   const v = validateAnalysis(a, evidence);
   expect(v.points.length).toBe(1);
   expect(v.points[0]!.evidence_refs).toEqual(['F:objectives']);

@@ -35,6 +35,7 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(panel.getByRole('heading', { name: 'מועד התנגדות' })).toBeVisible({ timeout: 20_000 });
     await expect(panel.getByRole('link', { name: 'פתיחה במבא"ת' })).toHaveAttribute('href', /^https:\/\/mavat\.iplan\.gov\.il\//);
     await expect(panel.getByText(/שכבת מבנים\/כתובות עדיין לא מחוברת/)).toBeVisible();
+    await expect(panel.getByRole('heading', { name: /בדיקה מול חוק התכנון והבנייה/ })).toBeVisible({ timeout: 20_000 });
     await shot(page, `${theme}-plan`);
     if (!mobile) {
       await page.waitForTimeout(1500);
