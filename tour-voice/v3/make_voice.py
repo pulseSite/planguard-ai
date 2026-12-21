@@ -5,14 +5,17 @@ respellings so the voice pronounces every word correctly; it is never shown on s
 
 Run on a machine with normal internet access:
     python -m pip install -U edge-tts
-    python tour-voice/v3/make_voice.py            # both voices
+    python tour-voice/v3/make_voice.py            # both voices, all lines
+    python tour-voice/v3/make_voice.py --only=04a,06a   # just these lines
 Writes tour-voice/v3/out-<voice>/NN.mp3 and NN.json (sentence timings for captions).
 """
 import asyncio, json, pathlib, sys
 import edge_tts
 
 HERE = pathlib.Path(__file__).parent
-VOICES = sys.argv[1:] or ["he-IL-HilaNeural", "he-IL-AvriNeural"]
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--only=")]
+ONLY = next((a[7:].split(",") for a in sys.argv[1:] if a.startswith("--only=")), None)
+VOICES = ARGS or ["he-IL-HilaNeural", "he-IL-AvriNeural"]
 RATE = "-6%"
 
 
@@ -36,6 +39,8 @@ async def main():
         out.mkdir(exist_ok=True)
         for line in lines:
             key, _caption, spoken = line.split("|", 2)
+            if ONLY and key not in ONLY:
+                continue
             await one(voice, key, spoken, out)
             print(voice, key, (out / f"{key}.mp3").stat().st_size)
 
