@@ -20,6 +20,7 @@ import { SourceUnavailableError } from '../sources/xplan.ts';
 import { syncRenewal } from '../worker/renewal.ts';
 import { syncPlanningCommittees } from '../worker/committees.ts';
 import { LAW_DISCLAIMER_HE } from '../ai/legal.ts';
+import { SECTION127_LABEL_HE, SECTION127_LEVELS, matchSection127, section127CandidateSql, type Section127Level } from '../ai/section127.ts';
 import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, displayLabel, evidenceHash, monthlyBudgetUsd, AI_MODEL, aiAutoEnabled } from '../ai/objections.ts';
 
 const DEFAULT_BANDS = [50, 100, 200, 500];
@@ -53,6 +54,7 @@ const planListQuery = z.object({
   updated_since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   bbox: z.string().regex(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/).optional(),
   open_objections: z.enum(['1']).optional(),
+  section127: z.enum(['any', ...SECTION127_LEVELS]).optional(),
   cursor: z.coerce.number().int().min(0).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
@@ -77,6 +79,16 @@ function planFilters(q: z.infer<typeof planListQuery>) {
   }
   if (q.open_objections) where.push(`exists (select 1 from objection_deadlines d where d.plan_id = p.id and d.deadline >= (now() at time zone 'Asia/Jerusalem')::date)`);
   return { where: where.join(' and '), args };
+}
+
+const PLAN_ORDER = 'p.last_publication_date desc nulls last, p.source_updated_at desc nulls last, p.id desc';
+
+/** Plans within a filter whose own text points at section 127 of the law, strongest match first, then the usual order. */
+async function section127Plans(c: pg.PoolClient, where: string, args: unknown[] = []): Promise<{ id: string; level: Section127Level }[]> {
+  const r = await c.query<{ id: string; name: string | null; objectives: string | null }>(
+    `select p.id, p.name, p.objectives from plans p where ${where} and ${section127CandidateSql('p')} order by ${PLAN_ORDER}`, args);
+  const hits = r.rows.flatMap((p) => { const m = matchSection127(p); return m ? [{ id: p.id, level: m.level }] : []; });
+  return hits.sort((a, b) => SECTION127_LEVELS.indexOf(a.level) - SECTION127_LEVELS.indexOf(b.level));
 }
 
 export async function buildApp(opts: { onRoute?: (route: { method: string | string[]; url: string }) => void } = {}): Promise<FastifyInstance> {
@@ -120,7 +132,7 @@ export async function buildApp(opts: { onRoute?: (route: { method: string | stri
           (select count(*) from cases where status = any($1::text[]))::int as active_cases,
           (select count(*) from plans)::int as plans_total,
           (select max(finished_at) from scan_runs where status in ('succeeded','partial')) as last_scan_at`, [ACTIVE_CASE_STATUSES]);
-      return s.rows[0];
+      return { ...s.rows[0], section127: (await section127Plans(c, relevantSql('p'))).length };
     }));
 
     r.get('/api/facets', (req) => asUser(req, async (c) => {
@@ -134,19 +146,29 @@ export async function buildApp(opts: { onRoute?: (route: { method: string | stri
       const q = planListQuery.parse(req.query);
       const f = planFilters(q);
       const args = [...f.args];
+      let where = f.where, order = PLAN_ORDER;
+      if (q.section127) {
+        const hits = await section127Plans(c, f.where, f.args);
+        args.push(hits.filter((h) => q.section127 === 'any' || h.level === q.section127).map((h) => h.id));
+        where += ` and p.id = any($${args.length}::bigint[])`;
+        order = `array_position($${args.length}::bigint[], p.id)`;
+      }
       // Most recently updated in the source first; the cursor is an offset into that order.
       const offset = q.cursor ?? 0;
       args.push(q.limit + 1, offset);
       const rows = await c.query(`
-        select p.id, p.plan_number, p.name, p.district, p.municipality, p.committee, p.status, p.stage, p.official_url,
+        select p.id, p.plan_number, p.name, p.objectives, p.district, p.municipality, p.committee, p.status, p.stage, p.official_url,
                p.source_updated_at, p.last_publication_date, p.last_seen_at, p.is_fixture, p.geom_quality,
                st_x(st_pointonsurface(p.geom)) as lon, st_y(st_pointonsurface(p.geom)) as lat,
                (select json_build_object('deadline', d.deadline, 'state', d.verification_state)
                   from objection_deadlines d where d.plan_id = p.id order by d.deadline desc limit 1) as objection
-          from plans p where ${f.where}
-         order by p.last_publication_date desc nulls last, p.source_updated_at desc nulls last, p.id desc limit $${args.length - 1} offset $${args.length}`, args);
+          from plans p where ${where}
+         order by ${order} limit $${args.length - 1} offset $${args.length}`, args);
       const more = rows.rows.length > q.limit;
-      const items = rows.rows.slice(0, q.limit);
+      const items = rows.rows.slice(0, q.limit).map(({ objectives, ...p }) => {
+        const m = matchSection127({ name: p.name, objectives });
+        return { ...p, section127: m && { level: m.level, label: SECTION127_LABEL_HE[m.level] } };
+      });
       return { items, next_cursor: more ? offset + q.limit : null };
     }));
 
@@ -289,7 +311,7 @@ export async function buildApp(opts: { onRoute?: (route: { method: string | stri
     }));
 
     // Upload a plan document (PDF) so it can be downloaded here and analyzed in full.
-    r.post<{ Params: { number: string }; Querystring: { doc_type?: string; name?: string } }>('/api/plans/:number/documents', { bodyLimit: MAX_PDF_BYTES }, async (req, reply) => {
+    r.post<{ Params: { number: string }; Querystring: { doc_type?: string; name?: string; analyze?: string } }>('/api/plans/:number/documents', { bodyLimit: MAX_PDF_BYTES }, async (req, reply) => {
       const body = req.body as Buffer;
       if (!Buffer.isBuffer(body) || body.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(400, 'יש להעלות קובץ PDF');
       const docType = ['takanon', 'tasrit', 'nispach', 'other'].includes(req.query.doc_type ?? '') ? req.query.doc_type! : 'other';
@@ -312,6 +334,8 @@ export async function buildApp(opts: { onRoute?: (route: { method: string | stri
           return { id, planId: plan.id };
         });
       });
+      // analyze=0 (documents sent from the מבא"ת helper): store only; the member presses "נתח" when the plan interests them.
+      if (req.query.analyze === '0') return reply.code(201).send({ id: out.id, analysis: 'skipped' });
       // Re-analyze with the document in the background (input hash changes, so it will not be skipped).
       analyzePlan(out.planId, { trigger: 'manual', log: (m) => req.log.info(m) }).catch((e) => req.log.error(e));
       return reply.code(201).send({ id: out.id, analysis: aiEnabled() ? 'started' : 'disabled' });
@@ -675,7 +699,7 @@ export async function buildApp(opts: { onRoute?: (route: { method: string | stri
     const hasRead = await withService(async (c) => (await c.query<{ n: number }>("select count(*)::int n from local_committees where active and last_status in ('ok','empty')")).rows[0]!.n);
     const f = new Date(`${to}T12:00:00Z`); f.setUTCDate(f.getUTCDate() - (hasRead ? 14 : 30));
     const from = f.toISOString().slice(0, 10);
-    return { from, to, delay_ms: LOCAL_DELAY_MS, jobs: await planLocalJobs(from, to, 8) };
+    return { from, to, delay_ms: LOCAL_DELAY_MS, jobs: await planLocalJobs(from, to, RELAY_DISCOVER) };
   });
   app.post('/api/internal/relay/local-result', { preHandler: requireRelay, bodyLimit: 5 * 1024 * 1024 }, async (req) => {
     const b = z.object({ site_id: z.number().int().min(1).max(MAX_SITE_ID), status: z.number().int().min(0).max(999),
@@ -710,6 +734,10 @@ export async function buildApp(opts: { onRoute?: (route: { method: string | stri
 }
 
 export { withService };
+// Unknown committee site ids probed per relay run, 20 s apart: the next run checks every remaining id once
+// (about two hours, stopping at the first block), so cities like Ashdod and Ashkelon are found now. After that
+// no unknown ids remain and a run reads only the known committees.
+const RELAY_DISCOVER = MAX_SITE_ID;
 const relayState = { requestedAt: 0, startedAt: 0, blockedDay: '' };
 export const relayEnabled = () => (process.env.RELAY_TOKEN ?? '').length >= 32;
 

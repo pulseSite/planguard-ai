@@ -12,11 +12,13 @@
  * The provisions are handed to the AI analysis as evidence LAW:<slug>, the same way precedents are (PREC:<id>).
  */
 
+import { matchSection127, type Section127Level } from './section127.ts';
+
 export interface Evidence { id: string; label: string; value: unknown; source: string }
 
 export const LAW_DISCLAIMER_HE = 'בדיקה אוטומטית מול הוראות חוק שנראה מנתוני התוכנית שהן עשויות לחול. זה חומר עזר לבדיקה מקצועית ואינו ייעוץ משפטי. היעדר ממצא אינו אומר שהתוכנית תקינה.';
 
-/** Where the provision text was read. Captured 2026-12-21; check against the official text before relying on it. */
+/** Where the provision text was read. Captured 2026-12-21 (section 127: 2026-12-22); check against the official text before relying on it. */
 export const LAW_SOURCES = {
   planning: {
     name: 'חוק התכנון והבנייה, התשכ"ה–1965',
@@ -80,6 +82,9 @@ export interface LegalResult {
 // ---------------------------------------------------------------- the provisions
 
 export const PROVISIONS: LegalProvision[] = [
+  // First on purpose: the users asked for section 127 cases to stand out.
+  { slug: 'merge-without-consent-127', source: 'planning', section: 'סעיף 127', anchor: 'סעיף_127', title: 'איחוד מגרשים בלי הסכמת כל הבעלים',
+    requirement_he: 'הסעיף חל כשמגרשים אוחדו לפי תוכנית בלי הסכמת כל הבעלים, ולא חולקו שוב למגרשים נפרדים, או חולקו (כולם או חלקם) למגרשים משותפים. בעל מגרש שלא הסכים לאיחוד זכאי לתבוע מהוועדה המקומית שתרכוש את חלקו. הוועדה רשאית לקבוע לו בהודעה מועד של שישה חודשים לפחות להגשת התביעה, ומי שלא הגיש במועד מאבד את הזכות. זכויות שכירות וזכויות מעבר שהיו לפני האיחוד נשמרות, אלא אם התוכנית קובעת אחרת.' },
   { slug: 'objection-period', source: 'planning', section: 'סעיף 102', anchor: 'סעיף_102', title: 'המועד להגשת התנגדות',
     requirement_he: 'התנגדות מוגשת תוך חודשיים מפרסום ההודעה על ההפקדה. מוסד התכנון רשאי לקבוע תקופה ארוכה יותר, עד שלושה חודשים. המועד נספר מהפרסום המאוחר מבין הפרסומים בעיתון.' },
   { slug: 'deposit-publication', source: 'planning', section: 'סעיף 89', anchor: 'סעיף_89', title: 'פרסום ההודעה על ההפקדה',
@@ -298,6 +303,27 @@ const CHECKS: Record<string, Check> = {
     return hits.length ? { status: 'info', evidence_refs: hits,
       finding_he: 'התוכנית מייעדת שטחים לצורכי ציבור (כמו דרך, שטח ציבורי פתוח או מבני ציבור), שעשויים להיות מופקעים.',
       recommendation_he: 'לבעלי מגרש שחלקו מיועד לצורכי ציבור: לבדוק איזה חלק מהמגרש מיועד, אם ההפקעה עוברת ארבע עשיריות, ואם יתרת המגרש מאבדת משוויה. אלה טענות שאפשר להעלות כבר בשלב ההתנגדות.' } : null;
+  },
+
+  'merge-without-consent-127': (c) => {
+    const get = (id: string) => c.ev.find((e) => e.id === id)?.value as string | undefined;
+    const m = matchSection127({ name: get('F:name'), objectives: get('F:objectives') });
+    if (!m) return null;
+    const found: Record<Section127Level, string> = {
+      merge: 'לפי נתוני התוכנית יש בה איחוד מגרשים ללא הסכמה, ולא מוזכרת חלוקה מחדש. זה המצב שסעיף 127 עוסק בו.',
+      joint: 'לפי נתוני התוכנית יש בה איחוד וחלוקה ללא הסכמה. בדרך כלל חל אז סעיף 122. סעיף 127 עשוי לחול אם מגרש חדש, כולו או חלקו, נשאר משותף לכמה בעלים.',
+      unstated: 'לפי נתוני התוכנית יש בה איחוד מגרשים, ולא כתוב אם כל הבעלים הסכימו. אם לא כולם הסכימו, סעיף 127 עשוי לחול.',
+    };
+    const check: Record<Section127Level, string> = {
+      merge: 'לבדוק בתקנון שהאיחוד אכן ללא הסכמת כל הבעלים ושאין חלוקה מחדש.',
+      joint: 'לבדוק בטבלת ההקצאה והאיזון אם יש מגרשים חדשים שהוקצו במשותף לכמה בעלים.',
+      unstated: 'לבדוק בתקנון, בפרק על איחוד וחלוקה, אם האיחוד הוא בהסכמת כל הבעלים.',
+    };
+    return { status: 'verify', evidence_refs: [`F:${m.field}`],
+      finding_he: `${found[m.level]} בלשון התוכנית: "${m.quote}"`,
+      recommendation_he: `${check[m.level]} ${isApproved(c)
+        ? 'לפי המאגר התוכנית אושרה: בעל מגרש שלא הסכים צריך לברר מיד אם הוועדה המקומית שלחה הודעה עם מועד להגשת התביעה, ומהו המועד.'
+        : 'התוכנית עוד לא אושרה לפי המאגר: אפשר להעלות את הנושא בהתנגדות, ולעקוב אחרי האישור ואחרי הודעה של הוועדה המקומית על מועד להגשת התביעה.'} מומלץ להתייעץ עם עורך דין ועם שמאי מקרקעין.` };
   },
 
   'reparcelling': (c) => {

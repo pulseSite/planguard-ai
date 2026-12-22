@@ -15,6 +15,10 @@ export interface RadarFilters {
   openObjections?: boolean;
   inDeposit?: boolean;
   approaching?: boolean;
+  /** Plans whose text points at section 127 (plots merged without all owners' consent). */
+  section127?: 'any' | 'merge' | 'joint' | 'unstated';
+  /** Section 127 only: approved plans, where the owner's claim to be bought out starts to matter. */
+  approved127?: boolean;
 }
 
 const daysAgo = (n: number) => {
@@ -34,7 +38,9 @@ export function Radar(props: {
   const [error, setError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   // Default list: plans, most recently updated in the source first. The event feed opens when an event filter is chosen.
-  const mode: 'plans' | 'events' | 'alerts' = filters.alertsOnly ? 'alerts' : !filters.q && !filters.openObjections && !filters.inDeposit && !filters.approaching && (filters.type || filters.significance || filters.since) ? 'events' : 'plans';
+  const mode: 'plans' | 'events' | 'alerts' = filters.alertsOnly ? 'alerts' : !filters.q && !filters.openObjections && !filters.inDeposit && !filters.approaching && !filters.section127 && (filters.type || filters.significance || filters.since) ? 'events' : 'plans';
+
+  const approved127 = !!filters.section127 && !!filters.approved127 && !filters.inDeposit && !filters.approaching;
 
   useEffect(() => { api.get('/api/facets').then(setFacets).catch(() => {}); }, [api]);
 
@@ -46,7 +52,7 @@ export function Radar(props: {
         setItems(r.items); setCursor(null); return;
       }
       if (mode === 'plans') {
-        const r = await api.get('/api/plans', { q: filters.q, district: filters.district, municipality: filters.municipality, open_objections: filters.openObjections ? 1 : undefined, status: filters.inDeposit ? 'הפקדה להתנגדויות/השגות' : filters.approaching ? 'במילוי תנאים להפקדה' : filters.status, cursor: more ? cursor : undefined, limit: 50 });
+        const r = await api.get('/api/plans', { q: filters.q, district: filters.district, municipality: filters.municipality, open_objections: filters.openObjections ? 1 : undefined, status: filters.inDeposit ? 'הפקדה להתנגדויות/השגות' : filters.approaching ? 'במילוי תנאים להפקדה' : approved127 ? 'אישור' : filters.status, section127: filters.section127, scope: approved127 ? 'all' : undefined, cursor: more ? cursor : undefined, limit: 50 });
         setItems((prev) => (more ? [...(prev ?? []), ...r.items] : r.items)); setCursor(r.next_cursor); return;
       }
       const r = await api.get('/api/events', { district: filters.district, type: filters.type, significance: filters.significance, since: filters.since, cursor: more ? cursor : undefined, limit: 50 });
@@ -58,7 +64,7 @@ export function Radar(props: {
     setItems(null);
     const t = setTimeout(() => load(false), filters.q ? 250 : 0);
     return () => clearTimeout(t);
-  }, [api, mode, filters.q, filters.district, filters.type, filters.significance, filters.since, filters.openObjections, filters.inDeposit, filters.approaching, filters.municipality, filters.status]);
+  }, [api, mode, filters.q, filters.district, filters.type, filters.significance, filters.since, filters.openObjections, filters.inDeposit, filters.approaching, filters.municipality, filters.status, filters.section127, approved127]);
 
   const s = props.stats;
   const kpi = (key: string, value: unknown, label: string, active: boolean, onClick: () => void) => (
@@ -75,13 +81,15 @@ export function Radar(props: {
         <h2>Planning Radar</h2>
         <div className="kpis">
           {kpi('new', s?.new_plans_7d, 'נקלטו לראשונה (7 ימים)', filters.type === 'plan_new' && filters.since === week,
-            () => setFilters((f) => ({ ...f, alertsOnly: false, openObjections: false, q: undefined, type: f.type === 'plan_new' ? undefined : 'plan_new', since: f.type === 'plan_new' ? undefined : week })))}
+            () => setFilters((f) => ({ ...f, section127: undefined, alertsOnly: false, openObjections: false, q: undefined, type: f.type === 'plan_new' ? undefined : 'plan_new', since: f.type === 'plan_new' ? undefined : week })))}
           {kpi('status', s?.status_updates_7d, 'עדכוני סטטוס (7 ימים)', filters.type === 'status_changed,deposited,approved',
-            () => setFilters((f) => ({ ...f, alertsOnly: false, openObjections: false, q: undefined, type: f.type === 'status_changed,deposited,approved' ? undefined : 'status_changed,deposited,approved', since: f.type === 'status_changed,deposited,approved' ? undefined : week })))}
+            () => setFilters((f) => ({ ...f, section127: undefined, alertsOnly: false, openObjections: false, q: undefined, type: f.type === 'status_changed,deposited,approved' ? undefined : 'status_changed,deposited,approved', since: f.type === 'status_changed,deposited,approved' ? undefined : week })))}
           {kpi('deposit', s?.in_deposit, `בהפקדה לפי המקור · מועד עתידי: ${s ? fmtNum(s.open_deadlines) : '…'}`, !!filters.inDeposit,
             () => setFilters((f) => ({ ...f, alertsOnly: false, openObjections: false, approaching: false, inDeposit: !f.inDeposit })))}
           {kpi('approaching', s?.approaching_deposit, 'בדרך להפקדה (הוחלט להפקיד)', !!filters.approaching,
             () => setFilters((f) => ({ ...f, alertsOnly: false, openObjections: false, inDeposit: false, approaching: !f.approaching })))}
+          {kpi('s127', s?.section127, 'סעיף 127: איחוד מגרשים (לבדיקה)', !!filters.section127,
+            () => setFilters((f) => ({ ...f, alertsOnly: false, openObjections: false, inDeposit: false, approaching: false, status: undefined, approved127: false, section127: f.section127 ? undefined : 'any' })))}
           {kpi('cases', s?.active_cases, 'תיקים פעילים', false, () => {})}
         </div>
         <div className="filters" role="group" aria-label="סינון">
@@ -96,7 +104,23 @@ export function Radar(props: {
               <option value="">כל היישובים</option>
               {facets?.municipalities.map((d: any) => <option key={d.v} value={d.v}>{d.v} ({fmtNum(d.n)})</option>)}
             </select>
-            {!filters.inDeposit && !filters.approaching && <>
+            {filters.section127 && <>
+              <label className="sr-only" htmlFor="f-127">סוג האיחוד</label>
+              <select id="f-127" value={filters.section127} onChange={(e) => setFilters((f) => ({ ...f, section127: e.target.value as RadarFilters['section127'] }))}>
+                <option value="any">סעיף 127: כל הסוגים</option>
+                <option value="merge">איחוד ללא הסכמה, בלי חלוקה מחדש</option>
+                <option value="joint">איחוד וחלוקה ללא הסכמה</option>
+                <option value="unstated">איחוד, לא צוין אם בהסכמה</option>
+              </select>
+              {!filters.inDeposit && !filters.approaching && <>
+                <label className="sr-only" htmlFor="f-127-stage">שלב התוכנית</label>
+                <select id="f-127-stage" value={filters.approved127 ? 'approved' : 'open'} onChange={(e) => setFilters((f) => ({ ...f, approved127: e.target.value === 'approved' }))}>
+                  <option value="open">לפני אישור, עוד אפשר לפעול</option>
+                  <option value="approved">תוכניות שאושרו</option>
+                </select>
+              </>}
+            </>}
+            {!filters.inDeposit && !filters.approaching && !filters.section127 && <>
               <label className="sr-only" htmlFor="f-status">סטטוס</label>
               <select id="f-status" value={filters.status ?? ''} onChange={(e) => setFilters((f) => ({ ...f, status: e.target.value || undefined }))}>
                 <option value="">כל הסטטוסים</option>
@@ -104,7 +128,7 @@ export function Radar(props: {
               </select>
             </>}
           </>}
-          {mode !== 'alerts' && !filters.q && !filters.inDeposit && !filters.approaching && !filters.openObjections && <>
+          {mode !== 'alerts' && !filters.q && !filters.inDeposit && !filters.approaching && !filters.openObjections && !filters.section127 && <>
             <label className="sr-only" htmlFor="f-type">סוג שינוי</label>
             <select id="f-type" value={filters.type ?? ''} onChange={(e) => setFilters((f) => ({ ...f, type: e.target.value || undefined }))}>
               <option value="">כל התוכניות (לפי עדכון אחרון)</option>
@@ -119,7 +143,7 @@ export function Radar(props: {
           </>}
         </div>
         <p className="small muted" style={{ margin: '8px 0 0' }} aria-live="polite">
-          {mode === 'alerts' ? 'התראות לפי רשימות המעקב' : mode === 'plans' ? (filters.approaching ? 'תוכניות שהוחלט להפקיד ונמצאות במילוי תנאים להפקדה (התראה מוקדמת, עוד אין מועד התנגדות)' : filters.inDeposit ? 'תוכניות בהפקדה להתנגדויות לפי מאגר התוכניות של מנהל התכנון (מועדים דורשים אימות)' : filters.openObjections ? 'תוכניות עם מועד התנגדות עתידי (דרוש אימות)' : filters.q ? 'תוצאות חיפוש תוכניות' : 'תוכניות לפי עדכון אחרון במקור') : 'אירועים שזוהו בסריקות'}
+          {mode === 'alerts' ? 'התראות לפי רשימות המעקב' : mode === 'plans' ? (filters.section127 ? 'תוכניות שבהן לפי המאגר יש איחוד מגרשים שעשוי להיות קשור לסעיף 127. ההתאמה החזקה ביותר ראשונה. דרוש אימות בתקנון' : filters.approaching ? 'תוכניות שהוחלט להפקיד ונמצאות במילוי תנאים להפקדה (התראה מוקדמת, עוד אין מועד התנגדות)' : filters.inDeposit ? 'תוכניות בהפקדה להתנגדויות לפי מאגר התוכניות של מנהל התכנון (מועדים דורשים אימות)' : filters.openObjections ? 'תוכניות עם מועד התנגדות עתידי (דרוש אימות)' : filters.q ? 'תוצאות חיפוש תוכניות' : 'תוכניות לפי עדכון אחרון במקור') : 'אירועים שזוהו בסריקות'}
           {items ? ` · ${fmtNum(items.length)}${cursor ? '+' : ''} פריטים` : ''}
         </p>
       </div>
@@ -148,6 +172,7 @@ export function Radar(props: {
             onClick={() => props.onSelect({ planNumber: it.plan_number, lon: it.lon, lat: it.lat, source: 'list' })}>
             <span className="t">{it.name ?? it.plan_number}</span>
             <span className="m"><bdi className="num ltr">{it.plan_number}</bdi><span>{it.municipality ?? it.district}</span><span>{it.status}</span></span>
+            {it.section127 && <span className="m"><span className="status-chip">{it.section127.label} · דרוש אימות</span></span>}
             {it.status === 'במילוי תנאים להפקדה' && <span className="m"><span className="status-chip">התראה מוקדמת: בדרך להפקדה, הוחלט להפקיד</span></span>}
             {!it.last_publication_date && String(it.status ?? '').includes('77/78') && <span className="m"><span className="status-chip">התראה מוקדמת: תוכנית בהכנה (סעיף 77/78), טרם הופקדה</span></span>}
             {it.last_publication_date && <span className="m"><span>פורסמה {fmtDate(it.last_publication_date)}</span>

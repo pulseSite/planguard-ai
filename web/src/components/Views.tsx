@@ -1,3 +1,4 @@
+import { MavatHelperCard } from './MavatReceive';
 import { useEffect, useState } from 'react';
 import type { ApiClient } from '../lib/api';
 import type { Auth } from '../lib/auth';
@@ -316,6 +317,7 @@ export function SettingsView({ api, me, auth }: { api: ApiClient; me: any; auth:
             {msg && <p role="status" className="small">{msg}</p>}
           </form>
         </section>
+        <MavatHelperCard />
         <section className="card" aria-labelledby="s-scan">
           <h2 id="s-scan">סריקה</h2>
           <p>סריקה יומית מתוזמנת ל-06:30 שעון ישראל, ורצה בשרת גם כשהאתר סגור. שינוי שעה נעשה בהגדרות המתזמן בשרת.</p>

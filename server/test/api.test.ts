@@ -153,6 +153,12 @@ describe('plan documents and AI analysis', () => {
     const plan = (await call('GET', '/api/plans/FIXTURE-001', tA)).json();
     expect(plan.documents.some((d: any) => d.id === id && d.stored)).toBe(true);
   });
+  it('stores without starting an analysis when analyze=0 (documents sent from the מבא"ת helper)', async () => {
+    const r = await app.inject({ method: 'POST', url: '/api/plans/FIXTURE-001/documents?doc_type=tasrit&analyze=0&name=x.pdf',
+      headers: { authorization: `Bearer ${tA}`, 'content-type': 'application/pdf' }, payload: Buffer.concat([pdf, Buffer.from('\n%tasrit')]) });
+    expect(r.statusCode).toBe(201);
+    expect(r.json().analysis).toBe('skipped');
+  });
   it('rejects non-PDF uploads', async () => {
     const r = await app.inject({ method: 'POST', url: '/api/plans/FIXTURE-001/documents', headers: { authorization: `Bearer ${tA}`, 'content-type': 'application/pdf' }, payload: Buffer.from('hello') });
     expect(r.statusCode).toBe(400);
