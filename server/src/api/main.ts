@@ -9,6 +9,7 @@ import { syncPlanFeatures } from '../worker/features.ts';
 import { analyzePendingPlans, aiAutoEnabled } from '../ai/objections.ts';
 import { syncLocalNotices } from '../worker/localNotices.ts';
 import { syncRenewal } from '../worker/renewal.ts';
+import { syncPlanningCommittees } from '../worker/committees.ts';
 import { migrate } from '../lib/migrate.ts';
 
 const app = await buildApp();
@@ -78,6 +79,7 @@ try {
     "select count(*)::int n from scan_runs where source_id = 'xplan' and trigger = 'backfill' and status = 'succeeded' and cursor_from <= $1", [since])).rows[0]!.n === 0);
   // Declared renewal complexes: a small table read weekly (skipped when read in the last 6 days), independent of the scan.
   if (process.env.AUTO_BACKFILL !== '0') syncRenewal({ log: (m) => app.log.info(m) }).catch((e) => app.log.error(e));
+  if (process.env.AUTO_BACKFILL !== '0') syncPlanningCommittees({ log: (m) => app.log.info(m) }).catch((e) => app.log.error(e));
   if (empty && process.env.AUTO_BACKFILL !== '0') {
     app.log.info(`no finished backfill since ${since} — starting it`);
     runScan({ trigger: 'backfill', since, log: (m) => app.log.info(m) })

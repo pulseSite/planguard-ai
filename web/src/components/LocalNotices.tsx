@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ApiClient } from '../lib/api';
 import { fmtDate, fmtDateTime } from '../lib/format';
+import { CommitteeCoverage } from './CommitteeCoverage';
 
 /**
  * Notices published by local planning committees on their own sites (הקלה, שימוש חורג, plan deposits).
@@ -14,6 +15,7 @@ export function LocalNotices(props: { api: ApiClient; onOpenPlan: (n: string) =>
   const [kind, setKind] = useState('');
   const [q, setQ] = useState('');
   const [refresh, setRefresh] = useState<string | null>(null);
+  const [tab, setTab] = useState<'notices' | 'coverage'>('notices');
   const askRefresh = async () => {
     setRefresh('שולח…');
     try {
@@ -32,6 +34,11 @@ export function LocalNotices(props: { api: ApiClient; onOpenPlan: (n: string) =>
     <div className="view" style={{ padding: 16, overflow: 'auto' }}>
       <h2>פרסומי ועדות מקומיות</h2>
       <p className="small muted">הקלות, שימוש חורג והפקדות שהוועדות המקומיות מפרסמות באתרי ההנדסה שלהן. אלה לא מופיעים במאגר התוכניות הארצי. מוצגים רק פרסומים מהשבועות האחרונים, שייתכן שעדיין אפשר להתנגד להם. המועד המדויק כתוב בהודעה הרשמית (דרוש אימות).</p>
+      <div className="actions" role="tablist" aria-label="תצוגה" style={{ margin: '8px 0' }}>
+        <button className="btn" role="tab" aria-selected={tab === 'notices'} onClick={() => setTab('notices')}>פרסומים</button>
+        <button className="btn" role="tab" aria-selected={tab === 'coverage'} onClick={() => setTab('coverage')}>כיסוי: כל הוועדות בארץ</button>
+      </div>
+      {tab === 'coverage' ? <CommitteeCoverage api={api} /> : <>
       <div className="filters" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '8px 0' }}>
         <label className="small">ועדה{' '}
           <select value={committee} onChange={(e) => setCommittee(e.target.value)}>
@@ -70,6 +77,7 @@ export function LocalNotices(props: { api: ApiClient; onOpenPlan: (n: string) =>
           <p className="evidence">עוד לא נסרקים: ועדות במערכת "ברטק" (מוגנות בבדיקת "אני לא רובוט", ולכן לא נסרקות אוטומטית) ועיריות עם מערכת משלהן.</p>
         </>
       )}
+      </>}
     </div>
   );
 }
