@@ -88,6 +88,22 @@ test('change a case status with a reason and filter the case list', async ({ pag
   await expect(page.locator('.card.item').first()).toBeVisible();
 });
 
+test('section 127 filter lists matching plans and the plan card explains the match', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: /סעיף 127/ }).click();
+  await expect(page.getByLabel('סוג האיחוד')).toBeVisible();
+  const first = page.getByRole('listbox', { name: 'תוצאות' }).getByRole('option').first();
+  await expect(first).toContainText('סעיף 127', { timeout: 20_000 });
+  await shot(page, 'section127-list');
+  await first.click();
+  const panel = page.getByRole('complementary', { name: 'כרטיס תוכנית' });
+  const item = panel.locator('.legal-item', { hasText: 'סעיף 127' }).first();
+  await expect(item).toContainText('דרוש אימות', { timeout: 20_000 });
+  await item.scrollIntoViewIfNeeded();
+  await shot(page, 'section127-plan');
+  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).exclude('.maplibregl-canvas').analyze()).violations).toEqual([]);
+});
+
 test('source health shows real runs', async ({ page }) => {
   await signIn(page);
   await page.getByRole('button', { name: /סריקה/ }).first().click();

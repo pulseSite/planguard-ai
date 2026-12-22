@@ -19,6 +19,7 @@ import { syncLocalNotices, planLocalJobs, ingestRelayedHtml, LOCAL_DELAY_MS, MAX
 import { SourceUnavailableError } from '../sources/xplan.ts';
 import { syncRenewal } from '../worker/renewal.ts';
 import { LAW_DISCLAIMER_HE } from '../ai/legal.ts';
+import { SECTION127_LABEL_HE, SECTION127_LEVELS, matchSection127, section127CandidateSql, type Section127Level } from '../ai/section127.ts';
 import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, displayLabel, evidenceHash, monthlyBudgetUsd, AI_MODEL, aiAutoEnabled } from '../ai/objections.ts';
 
 const DEFAULT_BANDS = [50, 100, 200, 500];
@@ -52,6 +53,7 @@ const planListQuery = z.object({
   updated_since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   bbox: z.string().regex(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/).optional(),
   open_objections: z.enum(['1']).optional(),
+  section127: z.enum(['any', ...SECTION127_LEVELS]).optional(),
   cursor: z.coerce.number().int().min(0).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
@@ -76,6 +78,16 @@ function planFilters(q: z.infer<typeof planListQuery>) {
   }
   if (q.open_objections) where.push(`exists (select 1 from objection_deadlines d where d.plan_id = p.id and d.deadline >= (now() at time zone 'Asia/Jerusalem')::date)`);
   return { where: where.join(' and '), args };
+}
+
+const PLAN_ORDER = 'p.last_publication_date desc nulls last, p.source_updated_at desc nulls last, p.id desc';
+
+/** Plans within a filter whose own text points at section 127 of the law, strongest match first, then the usual order. */
+async function section127Plans(c: pg.PoolClient, where: string, args: unknown[] = []): Promise<{ id: string; level: Section127Level }[]> {
+  const r = await c.query<{ id: string; name: string | null; objectives: string | null }>(
+    `select p.id, p.name, p.objectives from plans p where ${where} and ${section127CandidateSql('p')} order by ${PLAN_ORDER}`, args);
+  const hits = r.rows.flatMap((p) => { const m = matchSection127(p); return m ? [{ id: p.id, level: m.level }] : []; });
+  return hits.sort((a, b) => SECTION127_LEVELS.indexOf(a.level) - SECTION127_LEVELS.indexOf(b.level));
 }
 
 export async function buildApp(): Promise<FastifyInstance> {
@@ -118,7 +130,7 @@ export async function buildApp(): Promise<FastifyInstance> {
           (select count(*) from cases where status = any($1::text[]))::int as active_cases,
           (select count(*) from plans)::int as plans_total,
           (select max(finished_at) from scan_runs where status in ('succeeded','partial')) as last_scan_at`, [ACTIVE_CASE_STATUSES]);
-      return s.rows[0];
+      return { ...s.rows[0], section127: (await section127Plans(c, relevantSql('p'))).length };
     }));
 
     r.get('/api/facets', (req) => asUser(req, async (c) => {
@@ -132,19 +144,29 @@ export async function buildApp(): Promise<FastifyInstance> {
       const q = planListQuery.parse(req.query);
       const f = planFilters(q);
       const args = [...f.args];
+      let where = f.where, order = PLAN_ORDER;
+      if (q.section127) {
+        const hits = await section127Plans(c, f.where, f.args);
+        args.push(hits.filter((h) => q.section127 === 'any' || h.level === q.section127).map((h) => h.id));
+        where += ` and p.id = any($${args.length}::bigint[])`;
+        order = `array_position($${args.length}::bigint[], p.id)`;
+      }
       // Most recently updated in the source first; the cursor is an offset into that order.
       const offset = q.cursor ?? 0;
       args.push(q.limit + 1, offset);
       const rows = await c.query(`
-        select p.id, p.plan_number, p.name, p.district, p.municipality, p.committee, p.status, p.stage, p.official_url,
+        select p.id, p.plan_number, p.name, p.objectives, p.district, p.municipality, p.committee, p.status, p.stage, p.official_url,
                p.source_updated_at, p.last_publication_date, p.last_seen_at, p.is_fixture, p.geom_quality,
                st_x(st_pointonsurface(p.geom)) as lon, st_y(st_pointonsurface(p.geom)) as lat,
                (select json_build_object('deadline', d.deadline, 'state', d.verification_state)
                   from objection_deadlines d where d.plan_id = p.id order by d.deadline desc limit 1) as objection
-          from plans p where ${f.where}
-         order by p.last_publication_date desc nulls last, p.source_updated_at desc nulls last, p.id desc limit $${args.length - 1} offset $${args.length}`, args);
+          from plans p where ${where}
+         order by ${order} limit $${args.length - 1} offset $${args.length}`, args);
       const more = rows.rows.length > q.limit;
-      const items = rows.rows.slice(0, q.limit);
+      const items = rows.rows.slice(0, q.limit).map(({ objectives, ...p }) => {
+        const m = matchSection127({ name: p.name, objectives });
+        return { ...p, section127: m && { level: m.level, label: SECTION127_LABEL_HE[m.level] } };
+      });
       return { items, next_cursor: more ? offset + q.limit : null };
     }));
 
