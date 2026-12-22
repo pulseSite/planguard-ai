@@ -4,6 +4,8 @@ import { israelDate } from '../lib/time.ts';
 import { iteratePages, type FetchLike, type XplanFeature, type XplanAttributes, SourceUnavailableError } from '../sources/xplan.ts';
 import { canonicalHash, canonicalize, geometryHash, groupFeatures, QUANTITY_FIELDS, type CanonicalPlan } from './normalize.ts';
 import { detectEvents } from './detect.ts';
+import { tagPlans } from './lawTags.ts';
+import { claimWindowStart } from '../ai/lawTopics.ts';
 
 export type Trigger = 'schedule' | 'manual' | 'backfill' | 'test';
 
@@ -274,6 +276,9 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
     result.errors.push({ message: `מקור לא זמין: ${fatal}` });
   }
 
+  // Mark what was read by section of the law. A failure here is reported but does not undo the scan.
+  try { await tagPlans({ log }); } catch (e) { result.errors.push({ message: `סימון סעיפי חוק: ${e instanceof Error ? e.message : String(e)}` }); }
+
   result.status = fatal ? 'failed' : result.errors.length ? 'partial' : 'succeeded';
   result.cursorTo = maxUpdate;
   await withService(async (c) => {
@@ -300,4 +305,17 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
   });
   log(`run ${run.key} ${result.status}: ${JSON.stringify({ ...result, errors: result.errors.length })}`);
   return result;
+}
+
+/**
+ * Approved plans whose compensation claim window (section 197) may still be open, but that were last updated before the
+ * coverage window and so are not in the ordinary load. Read once; from then on the daily scan keeps approvals current.
+ */
+export async function loadApprovedPlans(plansSince: string, log: (m: string) => void, fetchImpl?: FetchLike) {
+  const from = claimWindowStart(israelDate());
+  if (plansSince <= from) return null;
+  return runScan({
+    trigger: 'backfill', runKey: `${SOURCE_ID}:approved-claims:${plansSince}`, fetchImpl, log,
+    where: `station_desc = 'אישור' AND pl_date_8 >= DATE '${from}' AND last_update_date < DATE '${plansSince}'`,
+  });
 }

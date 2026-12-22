@@ -4,7 +4,9 @@ import path from 'node:path';
 import { buildApp, relayEnabled } from './app.ts';
 import { config } from '../lib/config.ts';
 import { withService } from '../lib/db.ts';
-import { runScan } from '../worker/scan.ts';
+import { loadApprovedPlans, runScan } from '../worker/scan.ts';
+import { tagPlans } from '../worker/lawTags.ts';
+import { claimWindowStart } from '../ai/lawTopics.ts';
 import { syncPlanFeatures } from '../worker/features.ts';
 import { analyzePendingPlans, aiAutoEnabled } from '../ai/objections.ts';
 import { syncLocalNotices } from '../worker/localNotices.ts';
@@ -70,9 +72,14 @@ try {
     const del = await withService((c) => c.query(
       `delete from plans p where p.source_id = 'xplan' and p.is_fixture = false
          and (p.source_updated_at is null or p.source_updated_at < $1::date)
-         and not exists (select 1 from cases k where k.plan_id = p.id)`, [plansSince]));
+         and not exists (select 1 from cases k where k.plan_id = p.id)
+         -- approved plans stay while a compensation claim (section 197) may still be filed
+         and not (p.status = 'אישור' and p.last_publication_date is not null and p.last_publication_date >= $2::date)`,
+      [plansSince, claimWindowStart(israelDate())]));
     app.log.info(`coverage window ${plansSince}: removed ${del.rowCount} older plans`);
   }
+  // Plans never marked by section of the law, or marked by older rules.
+  await tagPlans({ log: (m) => app.log.info(m) });
   // "Empty" = no backfill has finished for this window, so a restart mid-backfill starts it again (upserts are idempotent).
   const since = plansSince ?? '2000-01-01';
   const empty = await withService(async (c) => (await c.query<{ n: number }>(
@@ -87,6 +94,7 @@ try {
         if (r.status === 'failed') return;
         await syncPlanFeatures({ since, relevantFrom: plansSince, log: (m) => app.log.info(m) });
         if (aiAutoEnabled()) await analyzePendingPlans({ relevantFrom: plansSince, limit: 60, log: (m) => app.log.info(m) });
+        if (plansSince) await loadApprovedPlans(plansSince, (m) => app.log.info(m));
       })
       .catch((e) => app.log.error(e));
   } else if (process.env.AUTO_BACKFILL !== '0') {
@@ -100,6 +108,7 @@ try {
         const f = new Date(); f.setUTCDate(f.getUTCDate() - 30);
         await syncLocalNotices({ from: f.toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10), log: (m) => app.log.info(m) });
       }
+      if (plansSince) await loadApprovedPlans(plansSince, (m) => app.log.info(m));
     })().catch((e) => app.log.error(e));
   }
 } catch (e) {

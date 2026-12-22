@@ -90,8 +90,8 @@ test('change a case status with a reason and filter the case list', async ({ pag
 
 test('section 127 filter lists matching plans and the plan card explains the match', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('button', { name: /סעיף 127/ }).click();
-  await expect(page.getByLabel('סוג האיחוד')).toBeVisible();
+  await page.getByRole('button', { name: /^סעיף 127/ }).click();
+  await expect(page.getByLabel('סוג ההתאמה')).toBeVisible();
   const first = page.getByRole('listbox', { name: 'תוצאות' }).getByRole('option').first();
   await expect(first).toContainText('סעיף 127', { timeout: 20_000 });
   await shot(page, 'section127-list');
@@ -102,6 +102,22 @@ test('section 127 filter lists matching plans and the plan card explains the mat
   await item.scrollIntoViewIfNeeded();
   await shot(page, 'section127-plan');
   expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).exclude('.maplibregl-canvas').analyze()).violations).toEqual([]);
+});
+
+test('law section filters: compensation lists approved plans, and each button filters', async ({ page }) => {
+  await signIn(page);
+  const list = page.getByRole('listbox', { name: 'תוצאות' });
+  await page.getByRole('button', { name: /^סעיף 197/ }).click();
+  await expect(list.getByRole('option').first()).toContainText('תביעת פיצויים עד', { timeout: 20_000 });
+  await shot(page, 'section197-list');
+  for (const n of ['122', '188']) {
+    await page.getByRole('button', { name: new RegExp(`^סעיף ${n}`) }).click();
+    await expect(list.getByRole('option').first()).toContainText(n === '122' ? 'סעיף 122' : /סעיף 188|סעיפים 195/, { timeout: 20_000 });
+  }
+  await shot(page, 'section188-list');
+  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).exclude('.maplibregl-canvas').analyze()).violations).toEqual([]);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
 });
 
 test('source health shows real runs', async ({ page }) => {

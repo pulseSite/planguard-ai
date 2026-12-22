@@ -12,13 +12,15 @@
  * The provisions are handed to the AI analysis as evidence LAW:<slug>, the same way precedents are (PREC:<id>).
  */
 
+import { israelDate } from '../lib/time.ts';
 import { matchSection127, type Section127Level } from './section127.ts';
+import { addYears, approvalGazette, CLAIM_YEARS, matchSection122, matchSection149, matchSection196, withoutLightRail } from './lawTopics.ts';
 
 export interface Evidence { id: string; label: string; value: unknown; source: string }
 
 export const LAW_DISCLAIMER_HE = 'בדיקה אוטומטית מול הוראות חוק שנראה מנתוני התוכנית שהן עשויות לחול. זה חומר עזר לבדיקה מקצועית ואינו ייעוץ משפטי. היעדר ממצא אינו אומר שהתוכנית תקינה.';
 
-/** Where the provision text was read. Captured 2026-12-21 (section 127: 2026-12-22); check against the official text before relying on it. */
+/** Where the provision text was read. Captured 2026-12-21 (sections 110, 112, 119, 122, 127, 149-151 and 188-200: 2026-12-22); check against the official text before relying on it. */
 export const LAW_SOURCES = {
   planning: {
     name: 'חוק התכנון והבנייה, התשכ"ה–1965',
@@ -111,12 +113,16 @@ export const PROVISIONS: LegalProvision[] = [
     requirement_he: 'תסקיר הוא חובה בתוכנית שעוסקת בתחנת כוח (למעט מתקן סולארי עד 750 דונם), שדה תעופה, נמל, מעגנה, בית זיקוק, אתר לפסולת מסוכנת או ייבוש שטחים בים. מוסד התכנון רשאי לדרוש תסקיר גם בתוכנית שעשויה להשפיע השפעה ניכרת: אזור תעשייה מזהמת, קו מתח עליון או על־עליון, מרכז תחבורה עתיר פעילות, כרייה או חציבה, או אזור רגיש כמו חוף, ים או נחל, לאחר שמיעת היועץ הסביבתי.' },
   { slug: 'expropriation', source: 'planning', section: 'סעיפים 188 ו־190(א)(1)', anchor: 'סעיף_188', title: 'הפקעה לצורכי ציבור',
     requirement_he: 'ועדה מקומית רשאית להפקיע מקרקעין שהתוכנית ייעדה לצורכי ציבור (דרכים, גנים, מבני חינוך, דת ותרבות ועוד). בהפקעה לגנים, נופש וספורט ומבני ציבור אפשר להפקיע עד ארבע עשיריות מהמגרש בלי פיצוי, אך אין להפקיע חלק ממגרש אם כתוצאה מכך יפחת שווי יתרת המגרש.' },
+  { slug: 'rezoned-public-land-195-196', source: 'planning', section: 'סעיפים 195 ו־196', anchor: 'סעיף_196', title: 'שטח שהופקע ומשנה ייעוד',
+    requirement_he: 'אם קרקע הופקעה בלי תשלום פיצויים וייעודה שונה לייעוד שאי אפשר להפקיע עבורו בלי פיצויים, הוועדה המקומית משלמת פיצויים למי שהיה זכאי להם בזמן ההפקעה, או מחזירה לו את הקרקע אם רצה בכך (סעיף 196). אם הקרקע הופקעה בתשלום או נרכשה בהסכם וייעודה שונה, אפשר למכור אותה רק אחרי הודעה לבעלים הקודם או למי שבא במקומו. מי שקיבל את ההודעה רשאי לקנות את הקרקע בתוך 30 ימים (סעיף 195).' },
+  { slug: 'appeal-110-112', source: 'planning', section: 'סעיפים 110 ו־112', anchor: 'סעיף_110', title: 'ערר על החלטה לאשר או לדחות תוכנית',
+    requirement_he: 'החלטה של ועדה מחוזית: מי שהתנגדותו נדחתה, מי שהשמיע טענות לפי סעיף 106(ב) ומגיש התוכנית יכולים לערור למועצה הארצית רק ברשות יושב ראש הוועדה המחוזית. את בקשת הרשות מגישים בתוך 15 ימים מקבלת ההחלטה, ואת הערר בתוך 30 ימים מקבלת הרשות. ועדה מקומית או רשות מקומית הנוגעת בדבר עוררת בלי צורך ברשות, בתוך 30 ימים מקבלת ההחלטה. החלטה של ועדה מקומית: עוררים לוועדת הערר בתוך 15 ימים מקבלת ההחלטה, ובוועדה מקומית עצמאית נדרשת קודם רשות.' },
   { slug: 'reparcelling', source: 'planning', section: 'סעיף 122', anchor: 'סעיף_122', title: 'איחוד וחלוקה בלי הסכמת הבעלים',
     requirement_he: 'בחלוקה בלי הסכמת כל הבעלים: כל מגרש חדש יהיה קרוב ככל האפשר למגרש הקודם; שוויו היחסי יהיה ככל האפשר כשווי היחסי של המגרש הקודם; ומי שקיבל פחות זכאי לתשלום איזון מהוועדה המקומית (ומי שקיבל יותר חייב בו).' },
   { slug: 'relief-limits', source: 'planning', section: 'סעיפים 149 ו־151', anchor: 'סעיף_151', title: 'הקלה: פרסום, הודעה לשכנים ומה אסור',
     requirement_he: 'לפני הקלה או שימוש חורג יש לפרסם בעיתון, להציב הודעה בחזית הנכס ולמסור הודעה לבעלים ולמחזיקים בנכס ובנכסים הגובלים; התנגדויות תוך 15 ימים. לפי סעיף 151(ב)(1), נושאי הקלה לא יכללו הוספת שטחי בנייה, יחידות דיור או קומות (חלים חריגים, למשל לפי סעיף 147(ב)).' },
   { slug: 'compensation-197', source: 'planning', section: 'סעיפים 197 ו־200', anchor: 'סעיף_197', title: 'פיצויים על פגיעה מתוכנית',
-    requirement_he: 'מי שמקרקעיו בתחום התוכנית או גובלים בה נפגעו ממנה (שלא בהפקעה) זכאי לפיצויים מהוועדה המקומית. התביעה מוגשת תוך שלוש שנים מתחילת תוקף התוכנית; שר הפנים רשאי להאריך מטעמים מיוחדים. לפי סעיף 200, פגיעה מסוגים מסוימים שאינה עוברת את תחום הסביר אינה מזכה בפיצוי.' },
+    requirement_he: 'מי שמקרקעיו בתחום התוכנית או גובלים בה נפגעו ממנה (שלא בהפקעה) זכאי לפיצויים מהוועדה המקומית. התביעה מוגשת תוך שלוש שנים מתחילת תוקף התוכנית, והיום הקובע הוא יום פרסום האישור ברשומות (סעיף 119(ב)); שר הפנים רשאי להאריך מטעמים מיוחדים. לפי סעיף 200, פגיעה מסוגים מסוימים שאינה עוברת את תחום הסביר אינה מזכה בפיצוי.' },
   { slug: 'public-allocation', source: 'allocation', section: 'מדריך הקצאות לצורכי ציבור', title: 'שטחי ציבור מול תוספת דיור',
     requirement_he: 'לפי המדריך, תוכנית שמוסיפה יחידות דיור צריכה לבחון את הצורך בשטחים לצורכי ציבור (מבני ציבור ושטחים פתוחים) לאוכלוסייה החדשה, ולהקצות אותם או להסביר היכן הצורך מסופק.' },
 ];
@@ -135,6 +141,7 @@ interface Ctx {
   text: string; // fields + land uses + marks
   status: string; stage: string; kind: string; committee: string;
   dates: Record<string, string>;
+  today: string;
   qty: Record<string, number>;
   area: number | null;
   /** Evidence ids whose label or value matches. */
@@ -144,7 +151,7 @@ interface Ctx {
 
 const flat = (v: unknown): string => (v == null ? '' : typeof v === 'object' ? Object.values(v as Record<string, unknown>).map(flat).join(' ') : String(v));
 
-function context(ev: Evidence[]): Ctx {
+function context(ev: Evidence[], today: string): Ctx {
   const get = (id: string) => ev.find((e) => e.id === id)?.value;
   const textOf = (e: Evidence) => `${e.label} ${flat(e.value)}`;
   const textual = ev.filter((e) => /^(F:name|F:objectives|L:|E:)/.test(e.id));
@@ -158,7 +165,7 @@ function context(ev: Evidence[]): Ctx {
   return {
     ev, text: textual.map(textOf).join(' \n '),
     status: String(get('F:status') ?? ''), stage: String(get('F:stage') ?? ''), kind: String(get('F:authority') ?? ''), committee: String(get('F:committee') ?? ''),
-    dates, qty, area: Number.isFinite(area) && area > 0 ? area : null,
+    dates, today, qty, area: Number.isFinite(area) && area > 0 ? area : null,
     cite: (re, prefixes = ['F:name', 'F:objectives', 'L:', 'E:']) =>
       ev.filter((e) => prefixes.some((p) => e.id.startsWith(p)) && re.test(textOf(e))).map((e) => e.id),
     has: (id) => ev.some((e) => e.id === id),
@@ -184,6 +191,11 @@ const isApproaching = (c: Ctx) => /במילוי תנאים להפקדה/.test(c.
 const isDeposited = (c: Ctx) => !isApproved(c) && !isApproaching(c) && (/הפקדה/.test(c.status) || /פרסום הפקדה/.test(c.stage) || !!c.dates.objection_deadline);
 const isEarly = (c: Ctx) => /77\/78|77 ו-?78/.test(c.status);
 const isNationalHousing = (c: Ctx) => /ותמ"?ל|תמ"?ל|ות"?ל/.test(`${c.kind} ${c.committee}`);
+
+const planText = (c: Ctx) => {
+  const get = (id: string) => c.ev.find((e) => e.id === id)?.value as string | undefined;
+  return { name: get('F:name'), objectives: get('F:objectives') };
+};
 
 type Check = (c: Ctx) => Omit<LegalResult, 'slug' | 'law' | 'section' | 'title' | 'requirement_he' | 'status_he' | 'source_url' | 'verification_he'> | null;
 
@@ -306,8 +318,7 @@ const CHECKS: Record<string, Check> = {
   },
 
   'merge-without-consent-127': (c) => {
-    const get = (id: string) => c.ev.find((e) => e.id === id)?.value as string | undefined;
-    const m = matchSection127({ name: get('F:name'), objectives: get('F:objectives') });
+    const m = matchSection127(planText(c));
     if (!m) return null;
     const found: Record<Section127Level, string> = {
       merge: 'לפי נתוני התוכנית יש בה איחוד מגרשים ללא הסכמה, ולא מוזכרת חלוקה מחדש. זה המצב שסעיף 127 עוסק בו.',
@@ -326,15 +337,43 @@ const CHECKS: Record<string, Check> = {
         : 'התוכנית עוד לא אושרה לפי המאגר: אפשר להעלות את הנושא בהתנגדות, ולעקוב אחרי האישור ואחרי הודעה של הוועדה המקומית על מועד להגשת התביעה.'} מומלץ להתייעץ עם עורך דין ועם שמאי מקרקעין.` };
   },
 
+  'rezoned-public-land-195-196': (c) => {
+    const m = matchSection196(planText(c));
+    return m ? { status: 'verify', evidence_refs: [`F:${m.field}`],
+      finding_he: `לפי נתוני התוכנית, שטח שיועד לצורכי ציבור (כמו דרך או שטח ציבורי פתוח) מקבל ייעוד אחר או מתבטל. בלשון התוכנית: "${m.quote}"`,
+      recommendation_he: 'הסעיפים חלים רק אם השטח הופקע בעבר או נרכש לצורך ביצוע תוכנית, והמאגר לא מציין זאת. לבדוק בנסח הטאבו ובהודעות ההפקעה ברשומות אם השטח הופקע, ממי, ואם שולמו פיצויים. מי שהקרקע הופקעה ממנו: לפנות לוועדה המקומית ולהתייעץ עם עורך דין.' } : null;
+  },
+
+  'appeal-110-112': (c) => {
+    const deciding = /הכרעה בהתנגדויות|בהליך אישור/.test(c.status);
+    const decided = [c.dates.approval_discussion, c.dates.gazette_publication].filter((d): d is string => !!d).sort().pop();
+    // The appeal windows are short: an approval from more than three months ago is no longer a reason to mention them.
+    const recent = isApproved(c) && !!decided && decided >= addDays(c.today, -90) && decided <= c.today;
+    if (!deciding && !recent) return null;
+    const refs = ids('F:status', c.has('F:stage') && 'F:stage', recent && (decided === c.dates.approval_discussion ? 'D:approval_discussion' : 'D:gazette_publication'));
+    if (isNationalHousing(c)) return { status: 'verify', evidence_refs: refs,
+      finding_he: 'נראה שזו תוכנית של ועדה ארצית לדיור או לתשתיות. שם דרכי הערעור נקבעות בחוק אחר, וסעיפים 110 ו־112 עשויים לא לחול.',
+      recommendation_he: 'לבדוק בהחלטה עצמה אם אפשר לערער עליה, לאן ועד מתי. המועד: דרוש אימות.' };
+    return { status: 'verify', evidence_refs: refs,
+      finding_he: recent ? `לפי המאגר התוכנית אושרה לאחרונה (התאריך האחרון במאגר: ${heDate(decided!)}).` : 'לפי המאגר התוכנית בשלב ההכרעה או האישור.',
+      recommendation_he: 'מי שהגיש התנגדות: לבדוק מתי נמסרה לכם ההחלטה בכתב, כי ממנה נספרים הימים ולא מהתאריך שבמאגר. לבדוק אם החליטה ועדה מחוזית או ועדה מקומית, כי המסלול והמועד שונים. המועדים קצרים, ולכן כדאי לפנות לעורך דין מיד עם קבלת ההחלטה. המועד: דרוש אימות.' };
+  },
+
   'reparcelling': (c) => {
+    const m = matchSection122(planText(c));
     const hits = c.cite(/איחוד וחלוקה|חלוקה מחדש|טבלת הקצאה|טבלאות הקצאה|איזון/);
+    if (m) return { status: 'verify', evidence_refs: ids(`F:${m.field}`, hits),
+      finding_he: `${m.level === 'no_consent' ? 'לפי נתוני התוכנית יש בה חלוקה של מגרשים ללא הסכמת כל הבעלים.' : 'בתוכנית יש איחוד וחלוקה, ולא כתוב אם כל הבעלים הסכימו. הסעיף חל רק אם לא כולם הסכימו.'} בלשון התוכנית: "${m.quote}"`,
+      recommendation_he: `${m.level === 'no_consent' ? '' : 'לבדוק בתקנון אם האיחוד והחלוקה בהסכמת כל הבעלים. אם לא: '}לבדוק בטבלת ההקצאה והאיזון שהמגרש החדש קרוב למגרש הקודם, ששוויו היחסי נשמר ושנקבעו תשלומי איזון. מוסד התכנון רשאי להעביר את ההחלטה על זכויות הבעלים לבורר.` };
     return hits.length ? { status: 'verify', evidence_refs: hits,
       finding_he: 'בתוכנית יש איחוד וחלוקה.',
-      recommendation_he: 'לבדוק אם האיחוד והחלוקה בהסכמת כל הבעלים. אם לא, לבדוק בטבלת ההקצאה והאיזון שהמגרש החדש קרוב למגרש הקודם, ששוויו היחסי נשמר ושנקבעו תשלומי איזון. אפשר לבקש שמאי מכריע או בורר.' } : null;
+      recommendation_he: 'לבדוק אם האיחוד והחלוקה בהסכמת כל הבעלים. אם לא, לבדוק בטבלת ההקצאה והאיזון שהמגרש החדש קרוב למגרש הקודם, ששוויו היחסי נשמר ושנקבעו תשלומי איזון.' } : null;
   },
 
   'relief-limits': (c) => {
-    const relief = c.cite(/הקלה|הקלות|שימוש חורג/);
+    // Names and objectives are read by the shared rule (skips "הרכבת הקלה" and "לא יותרו הקלות"); marks by the word itself.
+    const m = matchSection149(planText(c));
+    const relief = ids(m && `F:${m.field}`, c.ev.filter((e) => /^(L:|E:)/.test(e.id) && /הקלה|הקלות|שימוש חורג/.test(withoutLightRail(`${e.label} ${flat(e.value)}`))).map((e) => e.id));
     if (!relief.length) return null;
     const adds = relief.filter((id) => c.cite(/תוספת קומ|קומה נוספת|קומות נוספות|תוספת יח|יחידות דיור נוספות|תוספת שטח|תוספת זכויות/).includes(id));
     return { status: 'verify', evidence_refs: ids(adds, relief),
@@ -347,6 +386,15 @@ const CHECKS: Record<string, Check> = {
 
   'compensation-197': (c) => {
     if (!isApproved(c) && !isDeposited(c)) return null;
+    const gazette = approvalGazette({ status: c.status, stage: c.stage, gazette: c.dates.gazette_publication, approval_discussion: c.dates.approval_discussion });
+    if (gazette) {
+      const until = addYears(gazette, CLAIM_YEARS), passed = until < c.today;
+      return { status: passed ? 'info' : 'verify', evidence_refs: ids('F:status', 'D:gazette_publication'),
+        finding_he: `לפי המאגר התוכנית אושרה, והפרסום ברשומות היה ב־${heDate(gazette)}. שלוש שנים מאז הן ${heDate(until)}${passed ? ', ולכן נראה שהמועד לתביעה עבר' : ''}. המועד: דרוש אימות.`,
+        recommendation_he: passed
+          ? 'לבדוק את תאריך פרסום האישור ברשומות. אם המועד אכן עבר, אפשר לבקש משר הפנים הארכה, והיא ניתנת רק מטעמים מיוחדים.'
+          : 'מי שמקרקעיו בתחום התוכנית או גובלים בה ושוויים ירד בגללה: לבדוק ברשומות את תאריך פרסום האישור, ולפנות מוקדם לשמאי מקרקעין ולעורך דין. התביעה מוגשת לוועדה המקומית. המאגר לא מראה אם הייתה ירידת ערך.' };
+    }
     return { status: 'info', evidence_refs: ids(c.has('F:stage') ? 'F:stage' : 'F:status'),
       finding_he: isApproved(c) ? 'לפי המאגר התוכנית אושרה.' : 'התוכנית בהפקדה. אם תאושר ותפגע בשווי מקרקעין בתחומה או הגובלים בה, תיפתח זכות לתבוע פיצויים.',
       recommendation_he: 'מי שמקרקעיו בתחום התוכנית או גובלים בה ושוויים עשוי לרדת: תביעה לפי סעיף 197 מוגשת לוועדה המקומית תוך שלוש שנים מתחילת תוקף התוכנית. את תאריך תחילת התוקף יש לבדוק בפרסום האישור ברשומות. מומלץ להתייעץ עם שמאי מקרקעין.' };
@@ -382,8 +430,8 @@ const CHECKS: Record<string, Check> = {
 const ORDER: Record<LegalStatus, number> = { possible_gap: 0, verify: 1, info: 2 };
 
 /** Run every check over one plan's evidence. Results that cite no plan evidence are dropped. */
-export function checkPlanAgainstLaw(evidence: Evidence[]): LegalResult[] {
-  const c = context(evidence);
+export function checkPlanAgainstLaw(evidence: Evidence[], today = israelDate()): LegalResult[] {
+  const c = context(evidence, today);
   const known = new Set(evidence.map((e) => e.id));
   const out: LegalResult[] = [];
   for (const p of PROVISIONS) {

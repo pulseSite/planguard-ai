@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { lawShort } from './LawFilter';
 import type { ApiClient } from '../lib/api';
 import { fmtDate, fmtDateTime } from '../lib/format';
 import { CommitteeCoverage } from './CommitteeCoverage';
@@ -8,8 +9,8 @@ import { CommitteeCoverage } from './CommitteeCoverage';
  * These are not in the national plans database. Shown only while a typical objection window may still be open;
  * the exact deadline is in the official notice (PDF) and stays "דרוש אימות".
  */
-export function LocalNotices(props: { api: ApiClient; onOpenPlan: (n: string) => void }) {
-  const { api } = props;
+export function LocalNotices(props: { api: ApiClient; law: string; onLaw: (v: string) => void; onOpenPlan: (n: string) => void }) {
+  const { api, law } = props;
   const [d, setD] = useState<any>(null);
   const [committee, setCommittee] = useState('');
   const [kind, setKind] = useState('');
@@ -26,9 +27,9 @@ export function LocalNotices(props: { api: ApiClient; onOpenPlan: (n: string) =>
 
   useEffect(() => {
     setD(null);
-    const t = setTimeout(() => api.get('/api/local-notices', { committee, kind, q }).then(setD).catch(() => setD({ error: true })), 250);
+    const t = setTimeout(() => api.get('/api/local-notices', { committee, kind, q, law: law || undefined }).then(setD).catch(() => setD({ error: true })), 250);
     return () => clearTimeout(t);
-  }, [api, committee, kind, q]);
+  }, [api, committee, kind, q, law]);
 
   return (
     <div className="view" style={{ padding: 16, overflow: 'auto' }}>
@@ -51,6 +52,11 @@ export function LocalNotices(props: { api: ApiClient; onOpenPlan: (n: string) =>
             <option value="">הכול</option><option value="request">בקשות (הקלה, שימוש חורג)</option><option value="plan">תוכניות</option>
           </select>
         </label>
+        <label className="small">סעיף בחוק{' '}
+          <select value={law} onChange={(e) => props.onLaw(e.target.value)}>
+            <option value="">כל הסעיפים</option><option value="s149">149 ו־151: הקלות ושימוש חורג</option><option value="s188">188–196: הפקעה</option><option value="s122">122: חלוקה ללא הסכמה</option>
+          </select>
+        </label>
         <input className="search" placeholder="חיפוש לפי מספר או תיאור" value={q} onChange={(e) => setQ(e.target.value)} aria-label="חיפוש בפרסומים" />
         <button className="btn" onClick={askRefresh} disabled={refresh === 'שולח…'}>בדיקה עכשיו באתרי הוועדות</button>
       </div>
@@ -66,7 +72,7 @@ export function LocalNotices(props: { api: ApiClient; onOpenPlan: (n: string) =>
                   <td>{n.committee}</td>
                   <td>{n.plan_number ? <button className="btn ghost" onClick={() => props.onOpenPlan(n.plan_number)}><bdi className="num ltr">{n.entity_number}</bdi></button> : <bdi className="num ltr">{n.entity_number}</bdi>}<div className="small muted">{n.kind === 'plan' ? 'תוכנית' : 'בקשה להיתר'}</div></td>
                   <td>{fmtDate(n.publication_date)}</td>
-                  <td>{n.doc_type}</td>
+                  <td>{n.doc_type}{!!n.law?.length && <div className="small muted">לבדיקה לפי סעיף {n.law.map(lawShort).join(', ')}</div>}</td>
                   <td>{n.description}</td>
                   <td>{n.pdf_url ? <a className="btn" href={n.pdf_url} target="_blank" rel="noopener noreferrer">פתיחת ההודעה (PDF)</a> : <span className="muted small">אין קישור</span>}</td>
                 </tr>

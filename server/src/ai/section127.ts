@@ -37,10 +37,6 @@ const CUT_REDIVISION = /אי?חוד\s+ו(?:ח[א-ת]{0,3})?\s*$/;
 /** Consent is read only close to the merger it describes: other clauses have consents of their own. */
 const BEFORE = 40, AFTER = 110;
 
-/** SQL that narrows plans to those whose text can match at all; matchSection127 decides. */
-export const section127CandidateSql = (alias = 'p') =>
-  `(${alias}.objectives ~ 'אי?חוד' or ${alias}.name ~ 'אי?חוד')`;
-
 export function matchSection127(plan: { name?: string | null; objectives?: string | null }): Section127Match | null {
   const fields = (['objectives', 'name'] as const).map((field) => ({ field, text: String(plan[field] ?? '').replace(/\s+/g, ' ').trim() }));
   const redivided = fields.some((f) => REDIVISION.test(f.text) || CUT_REDIVISION.test(f.text));
