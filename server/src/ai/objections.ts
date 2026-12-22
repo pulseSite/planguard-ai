@@ -163,6 +163,8 @@ export function validateAnalysis(a: Omit<Analysis, 'legal_findings'> & { legal_f
 
 export const monthlyBudgetUsd = () => Number(process.env.AI_MONTHLY_BUDGET_USD ?? 15);
 export const aiEnabled = () => !!process.env.ANTHROPIC_API_KEY;
+/** Automatic analysis of new plans in the daily run. Off by default: members press "נתח" on plans that interest them (user decision 2026-12-21). */
+export const aiAutoEnabled = () => process.env.AI_AUTO === '1';
 
 async function spentThisMonth(): Promise<number> {
   const r = await withService((c) => c.query<{ s: string | null }>(
