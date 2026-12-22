@@ -78,22 +78,22 @@ describe('list, filter and count', () => {
   const numbers = (r: any) => r.items.map((i: any) => i.plan_number);
 
   it('filters, strongest match first, and pages in that order', async () => {
-    const all = numbers(await get('/api/plans?section127=any'));
+    const all = numbers(await get('/api/plans?law=s127'));
     expect(all.slice(0, 2).sort()).toEqual(['FIXTURE-4', 'FIXTURE-5']);
     expect(all.slice(2)).toEqual(['FIXTURE-3', 'FIXTURE-2']);
-    const p1 = await get('/api/plans?section127=any&limit=3');
-    const p2 = await get(`/api/plans?section127=any&limit=3&cursor=${p1.next_cursor}`);
+    const p1 = await get('/api/plans?law=s127&limit=3');
+    const p2 = await get(`/api/plans?law=s127&limit=3&cursor=${p1.next_cursor}`);
     expect([...numbers(p1), ...numbers(p2)]).toEqual(all);
-    expect(numbers(await get('/api/plans?section127=joint'))).toEqual(['FIXTURE-3']);
-    expect(numbers(await get(`/api/plans?section127=merge&scope=all&status=${encodeURIComponent('אישור')}`))).toEqual(['FIXTURE-5']);
+    expect(numbers(await get('/api/plans?law=s127&law_level=joint'))).toEqual(['FIXTURE-3']);
+    expect(numbers(await get(`/api/plans?law=s127&law_level=merge&scope=all&status=${encodeURIComponent('אישור')}`))).toEqual(['FIXTURE-5']);
   });
   it('labels plans in the ordinary list and counts them', async () => {
     const r = await get('/api/plans');
     const by = new Map<string, any>(r.items.map((i: any) => [i.plan_number, i]));
     expect(by.size).toBe(5);
-    expect(by.get('FIXTURE-1').section127).toBeNull();
-    expect(by.get('FIXTURE-4').section127).toMatchObject({ level: 'merge' });
-    expect(by.get('FIXTURE-4')).not.toHaveProperty('objectives');
-    expect((await get('/api/stats')).section127).toBe(4);
+    expect(by.get('FIXTURE-1').law).toEqual([]);
+    expect(by.get('FIXTURE-4').law).toContainEqual(expect.objectContaining({ topic: 's127', level: 'merge' }));
+    expect(by.get('FIXTURE-4')).not.toHaveProperty('law_tags');
+    expect((await get('/api/stats')).law.s127).toBe(4);
   });
 });

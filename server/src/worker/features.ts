@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { withService } from '../lib/db.ts';
 import { arcgisDateToIsraelDate } from '../lib/time.ts';
+import { tagPlans } from './lawTags.ts';
 import { FEATURE_LAYERS, XPLAN_SERVICE_URL, iterateLayerPages, type FeatureLayerKind, type FetchLike } from '../sources/xplan.ts';
 
 interface Row {
@@ -62,6 +63,7 @@ export async function syncPlanFeatures(opts: { since: string; relevantFrom?: str
     if ((i / chunk) % 5 === 0) log(`features: ${seen}/${numbers.length} plans, ${replaced} updated`);
   }
   log(`features: ${seen} plans read, ${replaced} updated, ${features} features stored`);
+  await tagPlans({ log }); // land uses are part of what points at a section
   return { plans: seen, replaced, features };
 }
 

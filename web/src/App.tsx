@@ -40,6 +40,7 @@ export function App({ config }: { config: AppConfig }) {
   const [feedOpen, setFeedOpen] = useState(true);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [filters, setFilters] = useState<RadarFilters>({});
+  const [noticeLaw, setNoticeLaw] = useState('');
   const [stats, setStats] = useState<any>(null);
   const [alerts, setAlerts] = useState<{ unread: number } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -153,7 +154,8 @@ export function App({ config }: { config: AppConfig }) {
         {view === 'radar' ? (
           <>
             <Radar api={api} filters={filters} setFilters={setFilters} stats={stats} collapsed={!feedOpen}
-              selected={selection?.planNumber ?? null} onSelect={(s) => { select(s); }} />
+              selected={selection?.planNumber ?? null} onSelect={(s) => { select(s); }}
+              onOpenNotices={(law) => { setNoticeLaw(law); setView('local'); }} />
             <div className="mapwrap">
               <MapView api={api} theme={theme} basemap={theme === 'dark' ? config.basemapDark : config.basemapLight}
                 selection={selection} onSelect={select} filters={filters} visible={tab === 'map'} />
@@ -166,7 +168,7 @@ export function App({ config }: { config: AppConfig }) {
         ) : view === 'renewal' ? (
           <RenewalView api={api} onOpenPlan={(n) => { setView('radar'); select({ planNumber: n, source: 'list' }); }} />
         ) : view === 'local' ? (
-          <LocalNotices api={api} onOpenPlan={(n) => { setView('radar'); select({ planNumber: n, source: 'list' }); }} />
+          <LocalNotices api={api} law={noticeLaw} onLaw={setNoticeLaw} onOpenPlan={(n) => { setView('radar'); select({ planNumber: n, source: 'list' }); }} />
         ) : view === 'sources' ? (
           <SourcesView api={api} />
         ) : (

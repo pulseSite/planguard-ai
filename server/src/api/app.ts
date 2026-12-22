@@ -19,7 +19,7 @@ import { syncLocalNotices, planLocalJobs, ingestRelayedHtml, LOCAL_DELAY_MS, MAX
 import { SourceUnavailableError } from '../sources/xplan.ts';
 import { syncRenewal } from '../worker/renewal.ts';
 import { LAW_DISCLAIMER_HE } from '../ai/legal.ts';
-import { SECTION127_LABEL_HE, SECTION127_LEVELS, matchSection127, section127CandidateSql, type Section127Level } from '../ai/section127.ts';
+import { LAW_LABEL_HE, LAW_LEVELS, LAW_TOPICS, NOTICE_TOPICS, noticeLawSql, type LawTags, type LawTopic } from '../ai/lawTopics.ts';
 import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, displayLabel, evidenceHash, monthlyBudgetUsd, AI_MODEL, aiAutoEnabled } from '../ai/objections.ts';
 
 const DEFAULT_BANDS = [50, 100, 200, 500];
@@ -53,7 +53,8 @@ const planListQuery = z.object({
   updated_since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   bbox: z.string().regex(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/).optional(),
   open_objections: z.enum(['1']).optional(),
-  section127: z.enum(['any', ...SECTION127_LEVELS]).optional(),
+  law: z.enum(LAW_TOPICS).optional(),
+  law_level: z.string().max(20).optional(),
   cursor: z.coerce.number().int().min(0).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
@@ -77,17 +78,27 @@ function planFilters(q: z.infer<typeof planListQuery>) {
     where.push(`p.geom && st_makeenvelope($${k - 3}, $${k - 2}, $${k - 1}, $${k}, 4326)`);
   }
   if (q.open_objections) where.push(`exists (select 1 from objection_deadlines d where d.plan_id = p.id and d.deadline >= (now() at time zone 'Asia/Jerusalem')::date)`);
+  if (q.law) {
+    where.push(lawSql(q.law));
+    if (q.law_level) add(`p.law_tags->'${q.law}'->>'level' = $?`, q.law_level);
+  }
   return { where: where.join(' and '), args };
 }
 
+// Committee notices still inside a typical objection window (deposits 60 days; relief and non-conforming use 15, with a margin).
+const noticeOpenSql = `(n.publication_date >= (now() at time zone 'Asia/Jerusalem')::date - case when n.doc_type like '%הפקד%' then 60 else 21 end)`;
+
 const PLAN_ORDER = 'p.last_publication_date desc nulls last, p.source_updated_at desc nulls last, p.id desc';
 
-/** Plans within a filter whose own text points at section 127 of the law, strongest match first, then the usual order. */
-async function section127Plans(c: pg.PoolClient, where: string, args: unknown[] = []): Promise<{ id: string; level: Section127Level }[]> {
-  const r = await c.query<{ id: string; name: string | null; objectives: string | null }>(
-    `select p.id, p.name, p.objectives from plans p where ${where} and ${section127CandidateSql('p')} order by ${PLAN_ORDER}`, args);
-  const hits = r.rows.flatMap((p) => { const m = matchSection127(p); return m ? [{ id: p.id, level: m.level }] : []; });
-  return hits.sort((a, b) => SECTION127_LEVELS.indexOf(a.level) - SECTION127_LEVELS.indexOf(b.level));
+/** Compensation claims (section 197) can only be filed for a limited time: past ones drop out by themselves. */
+const lawSql = (t: LawTopic) => t === 's197'
+  ? `p.law_tags->'s197'->>'until' >= to_char(now() at time zone 'Asia/Jerusalem', 'YYYY-MM-DD')`
+  : `p.law_tags->'${t}' is not null`;
+/** What each section's button counts and lists by default: plans one can still act on; section 197 is about approved plans. */
+const lawScopeSql = (t: LawTopic) => (t === 's197' ? 'true' : relevantSql('p'));
+
+function lawOnPlan(tags: LawTags) {
+  return LAW_TOPICS.flatMap((topic) => { const t = tags[topic]; return t ? [{ topic, level: t.level, label: LAW_LABEL_HE[topic][t.level], until: t.until ?? null }] : []; });
 }
 
 export async function buildApp(): Promise<FastifyInstance> {
@@ -130,7 +141,9 @@ export async function buildApp(): Promise<FastifyInstance> {
           (select count(*) from cases where status = any($1::text[]))::int as active_cases,
           (select count(*) from plans)::int as plans_total,
           (select max(finished_at) from scan_runs where status in ('succeeded','partial')) as last_scan_at`, [ACTIVE_CASE_STATUSES]);
-      return { ...s.rows[0], section127: (await section127Plans(c, relevantSql('p'))).length };
+      const law = await c.query(`select ${LAW_TOPICS.map((t) => `count(*) filter (where ${lawSql(t)} and ${lawScopeSql(t)})::int as ${t}`).join(', ')},
+          (select count(*) from local_notices n where 's149' = any(${noticeLawSql('n')}) and ${noticeOpenSql})::int as notices_s149 from plans p`);
+      return { ...s.rows[0], law: law.rows[0] };
     }));
 
     r.get('/api/facets', (req) => asUser(req, async (c) => {
@@ -144,29 +157,26 @@ export async function buildApp(): Promise<FastifyInstance> {
       const q = planListQuery.parse(req.query);
       const f = planFilters(q);
       const args = [...f.args];
-      let where = f.where, order = PLAN_ORDER;
-      if (q.section127) {
-        const hits = await section127Plans(c, f.where, f.args);
-        args.push(hits.filter((h) => q.section127 === 'any' || h.level === q.section127).map((h) => h.id));
-        where += ` and p.id = any($${args.length}::bigint[])`;
-        order = `array_position($${args.length}::bigint[], p.id)`;
+      // By section of the law: the strongest match first; for compensation, the claim window that closes first.
+      let order = PLAN_ORDER;
+      if (q.law === 's197') order = `p.law_tags->'s197'->>'until', p.id`;
+      else if (q.law) {
+        args.push(LAW_LEVELS[q.law]);
+        order = `array_position($${args.length}::text[], p.law_tags->'${q.law}'->>'level'), ${PLAN_ORDER}`;
       }
       // Most recently updated in the source first; the cursor is an offset into that order.
       const offset = q.cursor ?? 0;
       args.push(q.limit + 1, offset);
       const rows = await c.query(`
-        select p.id, p.plan_number, p.name, p.objectives, p.district, p.municipality, p.committee, p.status, p.stage, p.official_url,
+        select p.id, p.plan_number, p.name, p.law_tags, p.district, p.municipality, p.committee, p.status, p.stage, p.official_url,
                p.source_updated_at, p.last_publication_date, p.last_seen_at, p.is_fixture, p.geom_quality,
                st_x(st_pointonsurface(p.geom)) as lon, st_y(st_pointonsurface(p.geom)) as lat,
                (select json_build_object('deadline', d.deadline, 'state', d.verification_state)
                   from objection_deadlines d where d.plan_id = p.id order by d.deadline desc limit 1) as objection
-          from plans p where ${where}
+          from plans p where ${f.where}
          order by ${order} limit $${args.length - 1} offset $${args.length}`, args);
       const more = rows.rows.length > q.limit;
-      const items = rows.rows.slice(0, q.limit).map(({ objectives, ...p }) => {
-        const m = matchSection127({ name: p.name, objectives });
-        return { ...p, section127: m && { level: m.level, label: SECTION127_LABEL_HE[m.level] } };
-      });
+      const items = rows.rows.slice(0, q.limit).map(({ law_tags, ...p }) => ({ ...p, law: lawOnPlan(law_tags) }));
       return { items, next_cursor: more ? offset + q.limit : null };
     }));
 
@@ -362,14 +372,15 @@ export async function buildApp(): Promise<FastifyInstance> {
       return { queued: true };
     });
 
-    r.get<{ Querystring: { committee?: string; kind?: string; q?: string } }>('/api/local-notices', (req) => asUser(req, async (c) => {
+    r.get<{ Querystring: { committee?: string; kind?: string; q?: string; law?: string } }>('/api/local-notices', (req) => asUser(req, async (c) => {
       const args: unknown[] = [];
-      const where = [`(n.publication_date >= (now() at time zone 'Asia/Jerusalem')::date - case when n.doc_type like '%הפקד%' then 60 else 21 end)`];
+      const where = [noticeOpenSql];
+      if ((NOTICE_TOPICS as readonly string[]).includes(req.query.law ?? '')) { args.push(req.query.law); where.push(`$${args.length} = any(${noticeLawSql('n')})`); }
       if (req.query.committee) { args.push(Number(req.query.committee)); where.push(`n.committee_id = $${args.length}`); }
       if (req.query.kind === 'plan' || req.query.kind === 'request') { args.push(req.query.kind); where.push(`n.kind = $${args.length}`); }
       if (req.query.q) { args.push(`%${req.query.q.slice(0, 60)}%`); where.push(`(n.entity_number ilike $${args.length} or n.description ilike $${args.length} or n.doc_type ilike $${args.length})`); }
       const items = await c.query(`
-        select n.id, n.kind, n.entity_number, n.publication_date, n.doc_type, n.description, n.pdf_url, n.first_seen_at,
+        select n.id, n.kind, n.entity_number, n.publication_date, n.doc_type, n.description, n.pdf_url, n.first_seen_at, ${noticeLawSql('n')} as law,
                k.id as committee_id, coalesce(k.name, k.folder) as committee, p.plan_number
           from local_notices n join local_committees k on k.id = n.committee_id left join plans p on p.id = n.plan_id
          where ${where.join(' and ')} order by n.publication_date desc, n.id desc limit 500`, args);

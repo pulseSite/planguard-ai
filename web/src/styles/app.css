@@ -55,6 +55,9 @@
 .nav button:hover { background: var(--surface-2); }
 .nav .lbl { font-size: 11px; display: block; margin-top: 2px; }
 .feed { background: var(--surface); border-inline-end: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+/* The filters scroll away with the results, so the list always has room on short screens. */
+.feed { overflow: auto; }
+.feed .list { overflow: visible; flex: none; }
 .feed.collapsed { display: none; }
 .feed-head { padding: 12px 16px 8px; border-bottom: 1px solid var(--border); }
 .feed-head h2 { font-size: 18px; margin: 0 0 8px; }
@@ -62,6 +65,12 @@
 .kpi { text-align: start; border: 1px solid var(--border); background: var(--bg); border-radius: var(--radius-m); padding: 8px 10px; cursor: pointer; }
 .kpi[aria-pressed="true"] { border-color: var(--accent); }
 .kpi .v { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; display: block; }
+.law-filter h3 { font-size: 13px; font-weight: 600; color: var(--text-2); margin: 4px 0 6px; }
+.law-buttons { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 8px; }
+.law-buttons .law-btn { display: flex; gap: 6px; align-items: center; justify-content: space-between; min-height: 32px; font-size: 13px; line-height: 1.25; text-align: start; color: var(--text); border: 1px solid var(--border); background: var(--bg); border-radius: var(--radius-m); padding: 4px 8px; cursor: pointer; }
+.law-buttons .law-btn[aria-pressed="true"] { border-color: var(--accent); background: var(--surface-2); }
+.law-btn .num { font-weight: 700; }
+.law-notices { margin-bottom: 8px; }
 .kpi .k { font-size: 13px; color: var(--text-2); }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; }
 .filters select { height: 36px; border-radius: var(--radius-s); border: 1px solid var(--border); background: var(--bg); padding: 0 8px; font-size: 14px; max-width: 100%; }
