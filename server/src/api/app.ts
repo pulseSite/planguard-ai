@@ -79,8 +79,9 @@ function planFilters(q: z.infer<typeof planListQuery>) {
   return { where: where.join(' and '), args };
 }
 
-export async function buildApp(): Promise<FastifyInstance> {
+export async function buildApp(opts: { onRoute?: (route: { method: string | string[]; url: string }) => void } = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info', redact: ['req.headers.authorization'] } });
+  if (opts.onRoute) app.addHook('onRoute', opts.onRoute); // tests: list every route
   // Plan documents are uploaded as raw PDF bytes (no multipart): the route checks the PDF signature itself.
   app.addContentTypeParser('application/pdf', { parseAs: 'buffer', bodyLimit: MAX_PDF_BYTES }, (_req, body, done) => done(null, body));
   await app.register(cors, { origin: config.allowedOrigins(), credentials: false, methods: ['GET', 'POST', 'PATCH', 'DELETE'] });
