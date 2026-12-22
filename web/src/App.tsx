@@ -12,6 +12,7 @@ import { LocalNotices } from './components/LocalNotices';
 import { DigestView, RenewalView } from './components/Extras';
 import { IconBell, IconBuilding, IconCase, IconDigest, IconList, IconMap, IconMoon, IconPanel, IconRadar, IconSearch, IconSettings, IconSource, IconSun } from './components/icons';
 import { Logo } from './components/Logo';
+import { MavatReceive } from './components/MavatReceive';
 
 export interface AppConfig {
   apiBase: string;
@@ -45,6 +46,8 @@ export function App({ config }: { config: AppConfig }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [caseToOpen, setCaseToOpen] = useState<string | null>(null);
+  // Opened by the מבא"ת button (bookmark) to receive a plan's documents.
+  const [receive, setReceive] = useState(() => location.hash === '#mavat-receive');
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => auth.onChange(setAuthState), [auth]);
@@ -98,6 +101,16 @@ export function App({ config }: { config: AppConfig }) {
     );
   }
   if (!me) return <div {...rootProps}><div className="state" role="status">טוען הרשאות…</div></div>;
+  if (receive) {
+    return (
+      <div {...rootProps}>
+        <MavatReceive api={api} onOpenPlan={(n) => {
+          history.replaceState(null, '', location.pathname + location.search);
+          setReceive(false); select({ planNumber: n, source: 'search' });
+        }} />
+      </div>
+    );
+  }
 
   const nav: { id: View; label: string; icon: ReactElement }[] = [
     { id: 'radar', label: 'תוכניות', icon: <IconRadar /> },
