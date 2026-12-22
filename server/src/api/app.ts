@@ -681,8 +681,10 @@ export async function buildApp(): Promise<FastifyInstance> {
 }
 
 export { withService };
-// Unknown committee site ids probed per relay run (20 s apart): all 400 are covered in about two weeks.
-const RELAY_DISCOVER = 30;
+// Unknown committee site ids probed per relay run, 20 s apart: the next run checks every remaining id once
+// (about two hours, stopping at the first block), so cities like Ashdod and Ashkelon are found now. After that
+// no unknown ids remain and a run reads only the known committees.
+const RELAY_DISCOVER = MAX_SITE_ID;
 const relayState = { requestedAt: 0, startedAt: 0, blockedDay: '' };
 export const relayEnabled = () => (process.env.RELAY_TOKEN ?? '').length >= 32;
 
