@@ -19,7 +19,7 @@ import { syncLocalNotices, planLocalJobs, ingestRelayedHtml, LOCAL_DELAY_MS, MAX
 import { SourceUnavailableError } from '../sources/xplan.ts';
 import { syncRenewal } from '../worker/renewal.ts';
 import { LAW_DISCLAIMER_HE } from '../ai/legal.ts';
-import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, displayLabel, evidenceHash, monthlyBudgetUsd, AI_MODEL } from '../ai/objections.ts';
+import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, displayLabel, evidenceHash, monthlyBudgetUsd, AI_MODEL, aiAutoEnabled } from '../ai/objections.ts';
 
 const DEFAULT_BANDS = [50, 100, 200, 500];
 const MAX_PDF_BYTES = 30 * 1024 * 1024; // the model reads PDFs up to 32 MB per request
@@ -614,7 +614,7 @@ export async function buildApp(): Promise<FastifyInstance> {
         // Then read what the updated plans themselves mark (land uses, buildings to demolish, ...). Overlap of 3 days.
         const d = new Date(`${israelDate()}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - 3);
         await syncPlanFeatures({ since: d.toISOString().slice(0, 10), relevantFrom: relevantFrom(), log: (m) => app.log.info(m) });
-        await analyzePendingPlans({ relevantFrom: relevantFrom(), limit: 60, log: (m) => app.log.info(m) });
+        if (aiAutoEnabled()) await analyzePendingPlans({ relevantFrom: relevantFrom(), limit: 60, log: (m) => app.log.info(m) });
         // Declared urban renewal complexes: a small open table, read once a week.
         await syncRenewal({ log: (m) => app.log.info(m) });
         // Local committees' own notices (הקלה, שימוש חורג, deposits): last two weeks, slowly, one committee at a time.

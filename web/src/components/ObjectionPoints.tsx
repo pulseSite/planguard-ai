@@ -41,7 +41,7 @@ export function ObjectionPoints(props: { api: ApiClient; planNumber: string }) {
         <>
           <div className="verify">טיוטה שנוצרה אוטומטית מנתוני מאגר התוכניות של מנהל התכנון בלבד, בלי התקנון וההוראות. זו אינה חוות דעת משפטית או תכנונית. יש לאמת כל נקודה מול מסמכי התוכנית הרשמיים לפני הגשה.</div>
           {!d.enabled && <div className="gap-box">ניתוח AI עדיין לא הופעל בשרת (חסר מפתח החיבור למודל).</div>}
-          {d.enabled && !a && <div className="gap-box">התוכנית עדיין לא נותחה. הניתוח רץ אוטומטית לפי סדר מועדי ההתנגדות, או שאפשר להריץ אותו עכשיו.</div>}
+          {d.enabled && !a && <div className="gap-box">התוכנית עדיין לא נותחה. לחצו "נתח" כדי להפיק נקודות אפשריות להתנגדות לתוכנית הזו.</div>}
           {a && a.status !== 'succeeded' && <div className="gap-box">הניתוח האחרון לא הצליח ({fmtDateTime(a.created_at)}).</div>}
           {result && (
             <>
@@ -68,7 +68,7 @@ export function ObjectionPoints(props: { api: ApiClient; planNumber: string }) {
               {!!result.gaps?.length && (
                 <div className="gap-box"><strong>פערים במידע:</strong><ul>{result.gaps.map((g: string, i: number) => <li key={i}>{g}</li>)}</ul></div>
               )}
-              <p className="evidence">נוצר {fmtDateTime(a.created_at)}{d.stale ? ' · נתוני התוכנית התעדכנו מאז, הניתוח יתעדכן' : ''}</p>
+              <p className="evidence">נוצר {fmtDateTime(a.created_at)}{d.stale ? ' · נתוני התוכנית התעדכנו מאז, אפשר להריץ את הניתוח שוב' : ''}</p>
             </>
           )}
           {d.enabled && (
