@@ -65,7 +65,7 @@ export function LegalChecks(props: { legal: any; aiFindings: any[]; evidence: Ma
               </ol>
             </>
           )}
-          <p className="evidence">נבדק מול הנתונים הנוכחיים של התוכנית במאגר התוכניות של מנהל התכנון. נוסחי החוק נקראו ב־21.12.2026.</p>
+          <p className="evidence">נבדק מול הנתונים הנוכחיים של התוכנית במאגר התוכניות של מנהל התכנון. נוסחי החוק נקראו ב־21–22.12.2026.</p>
         </>
       )}
     </section>
