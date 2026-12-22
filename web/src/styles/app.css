@@ -212,3 +212,6 @@ a.tap { display: inline-flex; align-items: center; min-height: 28px; padding: 2p
 .btn.small { height: 28px; min-width: 0; padding: 0 8px; font-size: 13px; }
 .kv-list { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px 16px; }
 @media (max-width: 600px) { .tl li { grid-template-columns: 1fr; gap: 2px; } }
+.status-chip.cov-read { border-color: var(--green, #2e7d32); }
+.status-chip.cov-closed { border-color: var(--red); }
+.status-chip.cov-pending { border-color: var(--amber, #b26a00); }

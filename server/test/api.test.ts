@@ -284,3 +284,30 @@ describe('relay in Israel for local committees', () => {
     expect(r.body).toContain('planguard-relay.timer');
   });
 });
+
+describe('committee coverage', () => {
+  it('lists every committee with its system, links found Complot sites by folder, and lists unlinked ones', async () => {
+    const { syncPlanningCommittees } = await import('../src/worker/committees.ts');
+    const areas = { features: [
+      { attributes: { plan_area_name: 'רמת גן', district_name: 'תל-אביב', n: 292 } },
+      { attributes: { plan_area_name: 'רמת גן', district_name: 'מטה', n: 2 } },
+      { attributes: { plan_area_name: 'חוף אשקלון', district_name: 'דרום', n: 252 } },
+      { attributes: { plan_area_name: 'עפולה', district_name: 'צפון', n: 264 } },
+    ] };
+    const out = await syncPlanningCommittees({ force: true, fetchImpl: async () => new Response(JSON.stringify(areas)) });
+    expect(out.stored).toBe(3);
+    await sql(`insert into local_committees (platform, site_id, folder, active, last_checked_at, last_status) values
+               ('complot', 301, 'RamatGan', true, now(), 'ok'), ('complot', 302, 'Somewhere', true, now(), 'ok')
+               on conflict do nothing`);
+    const res = await call('GET', '/api/coverage/committees', tA);
+    const r = res.json();
+    const rg = r.items.find((x: any) => x.name === 'רמת גן');
+    expect(rg).toMatchObject({ platform: 'complot', xplan_plans: 294, last_status: 'ok' });
+    expect(rg.sites).toBeGreaterThan(0);
+    expect(r.items.find((x: any) => x.name === 'חוף אשקלון')).toMatchObject({ platform: 'bartech' });
+    expect(r.items.find((x: any) => x.name === 'עפולה')).toMatchObject({ platform: 'unknown', sites: 0 });
+    expect(r.unlinked.some((x: any) => x.folder === 'Somewhere')).toBe(true);
+    expect(r.unlinked.some((x: any) => x.folder === 'RamatGan')).toBe(false);
+    expect((await call('GET', '/api/coverage/committees', tOut)).status).toBe(403);
+  });
+});

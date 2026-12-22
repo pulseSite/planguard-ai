@@ -18,6 +18,7 @@ import { renderPlanReport } from './planReport.ts';
 import { syncLocalNotices, planLocalJobs, ingestRelayedHtml, LOCAL_DELAY_MS, MAX_SITE_ID } from '../worker/localNotices.ts';
 import { SourceUnavailableError } from '../sources/xplan.ts';
 import { syncRenewal } from '../worker/renewal.ts';
+import { syncPlanningCommittees } from '../worker/committees.ts';
 import { LAW_DISCLAIMER_HE } from '../ai/legal.ts';
 import { SECTION127_LABEL_HE, SECTION127_LEVELS, matchSection127, section127CandidateSql, type Section127Level } from '../ai/section127.ts';
 import { aiEnabled, analyzePendingPlans, analyzePlan, buildEvidence, displayLabel, evidenceHash, monthlyBudgetUsd, AI_MODEL, aiAutoEnabled } from '../ai/objections.ts';
@@ -90,8 +91,9 @@ async function section127Plans(c: pg.PoolClient, where: string, args: unknown[] 
   return hits.sort((a, b) => SECTION127_LEVELS.indexOf(a.level) - SECTION127_LEVELS.indexOf(b.level));
 }
 
-export async function buildApp(): Promise<FastifyInstance> {
+export async function buildApp(opts: { onRoute?: (route: { method: string | string[]; url: string }) => void } = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info', redact: ['req.headers.authorization'] } });
+  if (opts.onRoute) app.addHook('onRoute', opts.onRoute); // tests: list every route
   // Plan documents are uploaded as raw PDF bytes (no multipart): the route checks the PDF signature itself.
   app.addContentTypeParser('application/pdf', { parseAs: 'buffer', bodyLimit: MAX_PDF_BYTES }, (_req, body, done) => done(null, body));
   await app.register(cors, { origin: config.allowedOrigins(), credentials: false, methods: ['GET', 'POST', 'PATCH', 'DELETE'] });
@@ -381,6 +383,33 @@ export async function buildApp(): Promise<FastifyInstance> {
       return { items: items.rows, committees: committees.rows, coverage: coverage.rows[0] };
     }));
 
+    // Coverage: every planning committee in the country, which system it publishes its own notices through,
+    // and whether we read it (last check, notices in the last 30 days). Committees found by the scan but not yet
+    // linked to a name are listed separately, so nothing is silent.
+    r.get('/api/coverage/committees', (req) => asUser(req, async (c) => {
+      const items = await c.query(`
+        with link as (
+          select p.id as pid, lc.id as lcid, lc.last_checked_at, lc.last_status
+            from planning_committees p join local_committees lc on lc.platform = 'complot'
+             and (lc.name = p.name or lower(regexp_replace(coalesce(lc.folder, ''), '[^A-Za-z]', '', 'g')) = any(p.complot_folders)))
+        select p.id, p.name, p.district, p.xplan_plans, p.platform, p.platform_note, p.site_url, p.captured_at, p.source_url,
+               (select max(l.last_checked_at) from link l where l.pid = p.id) as last_checked_at,
+               (select l.last_status from link l where l.pid = p.id order by l.last_checked_at desc nulls last limit 1) as last_status,
+               (select count(*)::int from link l where l.pid = p.id) as sites,
+               (select count(*)::int from local_notices n join link l on l.lcid = n.committee_id
+                 where l.pid = p.id and n.publication_date >= current_date - 30) as notices_30d
+          from planning_committees p order by p.district, p.name`);
+      const unlinked = await c.query(`
+        select lc.id, lc.site_id, lc.folder, lc.active, lc.last_checked_at, lc.last_status,
+               (select count(*)::int from local_notices n where n.committee_id = lc.id and n.publication_date >= current_date - 30) as notices_30d
+          from local_committees lc
+         where lc.platform = 'complot' and lc.active and not exists (
+               select 1 from planning_committees p where lc.name = p.name
+                  or lower(regexp_replace(coalesce(lc.folder, ''), '[^A-Za-z]', '', 'g')) = any(p.complot_folders))
+         order by lc.site_id`);
+      return { items: items.rows, unlinked: unlinked.rows };
+    }));
+
     r.get<{ Params: { number: string } }>('/api/plans/:number/features.geojson', (req) => asUser(req, async (c) => {
       const res = await c.query(`
         select json_build_object('type','FeatureCollection','features', coalesce(json_agg(json_build_object(
@@ -641,6 +670,8 @@ export async function buildApp(): Promise<FastifyInstance> {
         if (aiAutoEnabled()) await analyzePendingPlans({ relevantFrom: relevantFrom(), limit: 60, log: (m) => app.log.info(m) });
         // Declared urban renewal complexes: a small open table, read once a week.
         await syncRenewal({ log: (m) => app.log.info(m) });
+        // The list of all planning committees (for the coverage screen), weekly.
+        await syncPlanningCommittees({ log: (m) => app.log.info(m) });
         // Local committees' own notices (הקלה, שימוש חורג, deposits): last two weeks, slowly, one committee at a time.
         const f = new Date(`${israelDate()}T12:00:00Z`); f.setUTCDate(f.getUTCDate() - 14);
         if (relayEnabled()) app.log.info('local notices: read by the relay in Israel (06:40)');
