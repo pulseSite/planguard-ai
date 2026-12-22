@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
+import { lawShort } from './LawFilter';
 import type { ApiClient } from '../lib/api';
 import { fmtDate, fmtDateTime } from '../lib/format';
-import { lawShort } from './LawFilter';
 
 /**
  * Notices published by local planning committees on their own sites (הקלה, שימוש חורג, plan deposits).
