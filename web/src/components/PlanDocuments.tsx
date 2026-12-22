@@ -38,7 +38,7 @@ export function PlanDocuments(props: { api: ApiClient; planNumber: string; docum
           </li>
         ))}</ul>
       ) : (
-        <div className="gap-box small">מסמכי התוכנית עדיין לא שמורים במערכת. אתר מבא"ת לא מאפשר הורדה אוטומטית, לכן צריך להוריד משם את התקנון פעם אחת ולהעלות אותו כאן. מרגע זה הוא נשמר כאן להורדה, והניתוח נעשה על המסמך המלא.</div>
+        <div className="gap-box small">מסמכי התוכנית עדיין לא שמורים במערכת. אתר מבא"ת לא מאפשר הורדה אוטומטית. הדרך הקלה: לפתוח את התוכנית במבא"ת וללחוץ על הסימנייה "שליחה ל-PlanGuard" (ההתקנה בהגדרות), או להוריד את התקנון ולהעלות אותו כאן. מרגע זה הוא נשמר כאן להורדה, והניתוח נעשה על המסמך המלא.</div>
       )}
       <div className="actions" style={{ marginTop: 8, flexWrap: 'wrap' }}>
         <label className="small">סוג המסמך{' '}

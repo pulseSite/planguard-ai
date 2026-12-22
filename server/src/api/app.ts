@@ -309,7 +309,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     }));
 
     // Upload a plan document (PDF) so it can be downloaded here and analyzed in full.
-    r.post<{ Params: { number: string }; Querystring: { doc_type?: string; name?: string } }>('/api/plans/:number/documents', { bodyLimit: MAX_PDF_BYTES }, async (req, reply) => {
+    r.post<{ Params: { number: string }; Querystring: { doc_type?: string; name?: string; analyze?: string } }>('/api/plans/:number/documents', { bodyLimit: MAX_PDF_BYTES }, async (req, reply) => {
       const body = req.body as Buffer;
       if (!Buffer.isBuffer(body) || body.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(400, 'יש להעלות קובץ PDF');
       const docType = ['takanon', 'tasrit', 'nispach', 'other'].includes(req.query.doc_type ?? '') ? req.query.doc_type! : 'other';
@@ -332,6 +332,8 @@ export async function buildApp(): Promise<FastifyInstance> {
           return { id, planId: plan.id };
         });
       });
+      // analyze=0 (documents sent from the מבא"ת helper): store only; the member presses "נתח" when the plan interests them.
+      if (req.query.analyze === '0') return reply.code(201).send({ id: out.id, analysis: 'skipped' });
       // Re-analyze with the document in the background (input hash changes, so it will not be skipped).
       analyzePlan(out.planId, { trigger: 'manual', log: (m) => req.log.info(m) }).catch((e) => req.log.error(e));
       return reply.code(201).send({ id: out.id, analysis: aiEnabled() ? 'started' : 'disabled' });
@@ -666,7 +668,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     const hasRead = await withService(async (c) => (await c.query<{ n: number }>("select count(*)::int n from local_committees where active and last_status in ('ok','empty')")).rows[0]!.n);
     const f = new Date(`${to}T12:00:00Z`); f.setUTCDate(f.getUTCDate() - (hasRead ? 14 : 30));
     const from = f.toISOString().slice(0, 10);
-    return { from, to, delay_ms: LOCAL_DELAY_MS, jobs: await planLocalJobs(from, to, 8) };
+    return { from, to, delay_ms: LOCAL_DELAY_MS, jobs: await planLocalJobs(from, to, RELAY_DISCOVER) };
   });
   app.post('/api/internal/relay/local-result', { preHandler: requireRelay, bodyLimit: 5 * 1024 * 1024 }, async (req) => {
     const b = z.object({ site_id: z.number().int().min(1).max(MAX_SITE_ID), status: z.number().int().min(0).max(999),
@@ -701,6 +703,10 @@ export async function buildApp(): Promise<FastifyInstance> {
 }
 
 export { withService };
+// Unknown committee site ids probed per relay run, 20 s apart: the next run checks every remaining id once
+// (about two hours, stopping at the first block), so cities like Ashdod and Ashkelon are found now. After that
+// no unknown ids remain and a run reads only the known committees.
+const RELAY_DISCOVER = MAX_SITE_ID;
 const relayState = { requestedAt: 0, startedAt: 0, blockedDay: '' };
 export const relayEnabled = () => (process.env.RELAY_TOKEN ?? '').length >= 32;
 
