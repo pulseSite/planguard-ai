@@ -5,6 +5,7 @@ The key is read from the ELEVENLABS_API_KEY environment variable (user level on 
     python tour-voice/v3/eleven.py voices                       # Hebrew-capable voices on the account
     python tour-voice/v3/eleven.py samples VOICE_ID [VOICE_ID…] # 4 hard lines -> samples/eleven-<name>-NN.mp3
     python tour-voice/v3/eleven.py full VOICE_ID                # all 24 lines -> out-eleven/NN.mp3
+    python tour-voice/v3/eleven.py fix VOICE_ID                 # only the lines in eleven_fixes.txt
 
 Plain text (no niqqud) is sent by default; add --niqqud to send the vowelled text instead.
 """
@@ -66,6 +67,13 @@ def main():
             name = json.loads(call(f"/voices/{voice}"))["name"].split()[0].lower()
             for k, plain, vowelled in lines(out / "sample_lines.txt"):
                 tts(voice, vowelled if nik else plain, out / f"eleven-{name}{'-nik' if nik else ''}-{k}.mp3")
+        return
+    if cmd == "fix":  # re-record only the lines in eleven_fixes.txt (NN|text), over out-eleven/NN.mp3
+        out = HERE / "out-eleven"
+        for l in (HERE / "eleven_fixes.txt").read_text(encoding="utf-8").splitlines():
+            if l and not l.startswith("#"):
+                k, text = l.split("|", 1)
+                tts(args[0], text, out / f"{k}.mp3")
         return
     if cmd == "full":
         out = HERE / "out-eleven"
